@@ -1423,7 +1423,7 @@ async def admin_import_data(
 def admin_create_device(
     name: str = Form(...),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     clean_name = name.strip()
     if not clean_name or len(clean_name) > 120:
@@ -1449,7 +1449,7 @@ def admin_rename_device(
     device_id: int,
     new_name: str = Form(...),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     device = db.query(Device).get(device_id)
     if not device:
@@ -1507,7 +1507,7 @@ def admin_device_status(
 def admin_delete_device(
     device_id: int,
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     device = db.query(Device).get(device_id)
     if not device:
@@ -1526,7 +1526,7 @@ def admin_update_pot_categories(
     cat1_name: str = Form(...),
     cat2_name: str = Form(...),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     c1 = cat1_name.strip()
     c2 = cat2_name.strip()
@@ -1548,7 +1548,7 @@ def admin_update_pot_categories(
 def admin_create_potentiostat(
     name: str = Form(...),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     clean_name = name.strip()
     if not clean_name or len(clean_name) > 120:
@@ -1574,7 +1574,7 @@ def admin_rename_potentiostat(
     pot_id: int,
     new_name: str = Form(...),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     pot = db.query(Potentiostat).get(pot_id)
     if not pot:
@@ -1641,7 +1641,7 @@ def admin_potentiostat_status(
 def admin_delete_potentiostat(
     pot_id: int,
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     pot = db.query(Potentiostat).get(pot_id)
     if not pot:
@@ -1661,7 +1661,7 @@ def admin_create_potentiostat_channel(
     channel_name: str = Form(...),
     category: str = Form("1"),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     pot = db.query(Potentiostat).get(pot_id)
     if not pot:
@@ -1700,7 +1700,7 @@ def admin_rename_potentiostat_channel(
     new_name: str = Form(...),
     category: str = Form("1"),
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     ch = db.query(PotentiostatChannel).get(channel_id)
     if not ch:
@@ -1773,7 +1773,7 @@ def admin_potentiostat_channel_status(
 def admin_delete_potentiostat_channel(
     channel_id: int,
     db: Session = Depends(get_db),
-    _admin: str = Depends(require_admin),
+    _actor: dict = Depends(require_manager_or_admin),
 ):
     ch = db.query(PotentiostatChannel).get(channel_id)
     if not ch:

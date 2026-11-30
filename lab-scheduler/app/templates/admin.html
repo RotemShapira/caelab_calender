@@ -2,7 +2,7 @@
 {% block title %}{% if is_full_admin %}Admin Panel{% else %}Lab Manager Panel{% endif %}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-1">
-    <h3>{% if is_full_admin %}🛠️ Admin: Booking Resolution &amp; Lab Management{% else %}🛠️ Lab Manager: Bookings, Equipment Status, Users &amp; Holidays{% endif %}</h3>
+    <h3>{% if is_full_admin %}🛠️ Admin: Booking Resolution &amp; Lab Management{% else %}🛠️ Lab Manager: Bookings, Equipment, Users &amp; Holidays{% endif %}</h3>
     <div class="d-flex gap-2">
         <a href="/admin/holidays" class="btn btn-sm btn-outline-primary">📅 Manage Holidays</a>
         {% if is_full_admin %}
@@ -186,25 +186,19 @@
 <hr class="my-4">
 
 <!-- --------------------------------------------------------------------- -->
-<!-- General Lab Devices (Status for Manager+Admin; Add/Rename/Delete Admin) -->
+<!-- General Lab Devices (Full Management for Manager + Admin)             -->
 <!-- --------------------------------------------------------------------- -->
 <div class="card p-4 mb-4">
     <h5 class="mb-2">🔬 General Lab Devices</h5>
     <p class="text-muted small mb-3">
-        {% if is_full_admin %}
-            Add, rename, remove, or mark devices as <strong>Available</strong>, <strong>Down for Service</strong>, or <strong>Broken</strong>. Renaming updates existing bookings automatically.
-        {% else %}
-            Mark devices as <strong>Available</strong>, <strong>Down for Service</strong>, or <strong>Broken</strong> so lab members see the status when booking.
-        {% endif %}
+        Add, rename, remove, or mark devices as <strong>Available</strong>, <strong>Down for Service</strong>, or <strong>Broken</strong>. Renaming updates existing bookings automatically.
     </p>
 
-    {% if is_full_admin %}
     <form method="post" action="/admin/devices/create" class="d-flex gap-2 mb-3" style="max-width: 520px;">
         <input type="text" class="form-control form-control-sm" name="name" required maxlength="120"
                placeholder="e.g. XRD Machine, Fume Hood 2, Rig A">
         <button type="submit" class="btn btn-sm btn-success text-nowrap">➕ Add Device</button>
     </form>
-    {% endif %}
 
     {% if not devices %}
         <div class="alert alert-secondary mb-0 py-2 small">No general devices added yet.</div>
@@ -215,22 +209,18 @@
                 <tr>
                     <th>Device Name</th>
                     <th>Status (Service / Broken)</th>
-                    {% if is_full_admin %}<th>Action</th>{% endif %}
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
                 {% for d in devices %}
                 <tr>
                     <td>
-                        {% if is_full_admin %}
                         <form method="post" action="/admin/devices/{{ d.id }}/rename" class="d-flex gap-2 align-items-center" style="max-width: 340px;">
                             <input type="text" class="form-control form-control-sm fw-semibold" name="new_name"
                                    value="{{ d.name }}" required maxlength="120">
                             <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">Rename</button>
                         </form>
-                        {% else %}
-                        <strong>{{ d.name }}</strong>
-                        {% endif %}
                     </td>
                     <td>
                         <form method="post" action="/admin/devices/{{ d.id }}/status" class="d-flex gap-2 align-items-center" style="max-width: 280px;">
@@ -242,14 +232,12 @@
                             <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">Set</button>
                         </form>
                     </td>
-                    {% if is_full_admin %}
                     <td>
                         <form method="post" action="/admin/devices/{{ d.id }}/delete" class="d-inline mb-0"
                               data-confirm="Remove device {{ d.name }} from the dropdown list? Existing bookings remain intact.">
                             <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
                         </form>
                     </td>
-                    {% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -259,19 +247,14 @@
 </div>
 
 <!-- --------------------------------------------------------------------- -->
-<!-- Potentiostats & Channels (Status for Manager+Admin; Full Edit Admin)  -->
+<!-- Potentiostats & Channels (Full Management for Manager + Admin)        -->
 <!-- --------------------------------------------------------------------- -->
 <div class="card p-4 mb-4 border-primary">
     <h5 class="mb-2 text-primary">⚡ Potentiostats &amp; Channels</h5>
     <p class="text-muted small mb-3">
-        {% if is_full_admin %}
-            Manage Potentiostats, rename units/channels, assign channels to the 2 categories, or mark any unit/channel as Down for Service or Broken.
-        {% else %}
-            Mark any Potentiostat or individual channel as <strong>Available</strong>, <strong>Down for Service</strong>, or <strong>Broken</strong>.
-        {% endif %}
+        Manage Potentiostats, rename units/channels, assign channels to the 2 categories, or mark any unit/channel as Down for Service or Broken.
     </p>
 
-    {% if is_full_admin %}
     <!-- Configure the 2 Channel Category Names -->
     <form method="post" action="/admin/potentiostats/categories" class="p-3 bg-light rounded border mb-4">
         <div class="small fw-semibold text-muted mb-2">Channel Category Names (2 Categories)</div>
@@ -298,7 +281,6 @@
                placeholder="New Potentiostat Name (e.g. BioLogic VSP-300, Gamry 1)">
         <button type="submit" class="btn btn-sm btn-primary text-nowrap">➕ Add Potentiostat</button>
     </form>
-    {% endif %}
 
     {% if not potentiostats %}
         <div class="alert alert-secondary mb-0 py-2 small">No potentiostats added yet.</div>
@@ -308,16 +290,12 @@
             <div class="border rounded p-3 bg-white">
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                     <div class="d-flex align-items-center flex-wrap gap-2">
-                        {% if is_full_admin %}
                         <form method="post" action="/admin/potentiostats/{{ p.id }}/rename" class="d-flex gap-2 align-items-center mb-0">
                             <span class="fw-bold">⚡</span>
                             <input type="text" class="form-control form-control-sm fw-bold" name="new_name"
                                    value="{{ p.name }}" required maxlength="120" style="width: 220px;">
                             <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">Rename</button>
                         </form>
-                        {% else %}
-                        <h6 class="mb-0 fw-bold">⚡ {{ p.name }}</h6>
-                        {% endif %}
                         <span class="badge bg-light text-dark border">{{ p.channels|length }} channel(s)</span>
                     </div>
 
@@ -330,16 +308,13 @@
                             </select>
                             <button type="submit" class="btn btn-sm btn-outline-secondary">Set</button>
                         </form>
-                        {% if is_full_admin %}
                         <form method="post" action="/admin/potentiostats/{{ p.id }}/delete" class="d-inline mb-0"
                               data-confirm="Remove potentiostat {{ p.name }} and all its channels? Existing bookings remain intact.">
                             <button type="submit" class="btn btn-sm btn-outline-danger">Remove Unit</button>
                         </form>
-                        {% endif %}
                     </div>
                 </div>
 
-                {% if is_full_admin %}
                 <!-- Add Channel Form -->
                 <form method="post" action="/admin/potentiostats/{{ p.id }}/channels/create" class="row g-2 align-items-center mb-3">
                     <div class="col-md-5">
@@ -356,7 +331,6 @@
                         <button type="submit" class="btn btn-sm btn-success w-100">➕ Add Channel</button>
                     </div>
                 </form>
-                {% endif %}
 
                 <!-- Channels Table (Rename + Status + Delete) -->
                 {% if not p.channels %}
@@ -368,14 +342,13 @@
                             <tr>
                                 <th>Channel &amp; Category</th>
                                 <th>Channel Status</th>
-                                {% if is_full_admin %}<th>Action</th>{% endif %}
+                                <th>Action</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for ch in p.channels %}
                             <tr>
                                 <td>
-                                    {% if is_full_admin %}
                                     <form method="post" action="/admin/potentiostats/channels/{{ ch.id }}/rename" class="d-flex flex-wrap gap-2 align-items-center mb-0">
                                         <input type="text" class="form-control form-control-sm" name="new_name"
                                                value="{{ ch.name }}" required maxlength="80" style="width: 160px;">
@@ -385,12 +358,6 @@
                                         </select>
                                         <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
                                     </form>
-                                    {% else %}
-                                    <strong>{{ ch.name }}</strong>
-                                    <span class="badge {% if ch.category == '1' %}bg-primary{% else %}bg-success{% endif %} ms-1">
-                                        {{ pot_cat_labels[ch.category] }}
-                                    </span>
-                                    {% endif %}
                                 </td>
                                 <td>
                                     <form method="post" action="/admin/potentiostats/channels/{{ ch.id }}/status" class="d-flex gap-1 align-items-center mb-0">
@@ -402,14 +369,12 @@
                                         <button type="submit" class="btn btn-sm btn-outline-secondary">Set</button>
                                     </form>
                                 </td>
-                                {% if is_full_admin %}
                                 <td>
                                     <form method="post" action="/admin/potentiostats/channels/{{ ch.id }}/delete" class="d-inline mb-0"
                                           data-confirm="Remove channel {{ ch.name }} from {{ p.name }}?">
                                         <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
                                     </form>
                                 </td>
-                                {% endif %}
                             </tr>
                             {% endfor %}
                         </tbody>

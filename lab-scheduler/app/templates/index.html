@@ -16,7 +16,7 @@
 
             {% if not devices and not potentiostats %}
             <div class="alert alert-warning">
-                No lab devices or potentiostats have been added yet. The lab admin needs to add them in the <a href="/admin">Admin Panel</a> before bookings can be submitted.
+                No lab devices or potentiostats have been added yet. The lab manager or admin needs to add them in the <a href="/admin">Manage / Admin Panel</a> before bookings can be submitted.
             </div>
             {% endif %}
 
@@ -82,7 +82,7 @@
                     <div id="potentiostatChannelsBox" class="p-3 bg-light rounded border border-primary d-none">
                         <div class="fw-semibold text-primary mb-2" id="potChannelsHeader">⚡ Select Channel(s)</div>
                         <div id="potNoChannelsAlert" class="alert alert-warning py-2 small mb-0 d-none">
-                            This potentiostat has no channels configured yet. Ask the admin to add channels in the Admin Panel.
+                            This potentiostat has no channels configured yet. Ask the lab manager or admin to add channels in the Manage / Admin Panel.
                         </div>
                         <div class="row g-3" id="potChannelsColumns">
                             <div class="col-md-6">
