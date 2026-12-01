@@ -97,6 +97,8 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     is_manager = Column(Boolean, default=False, nullable=False)
     must_change_password = Column(Boolean, default=True, nullable=False)
+    reset_token_hash = Column(String(64), nullable=True, index=True)
+    reset_token_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

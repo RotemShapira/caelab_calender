@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from . import models, notifications
+from . import models, notifications, settings_store
 
 BACKUP_FORMAT = "lab-scheduler-backup"
 BACKUP_SCHEMA_VERSION = 1
@@ -35,6 +35,7 @@ EXPORTABLE_SETTING_KEYS = (
     notifications.SETTING_SMTP_USER,
     notifications.SETTING_SMTP_PASSWORD,
     notifications.SETTING_SMTP_FROM,
+    *settings_store.EXPORTABLE_CUSTOM_SETTING_KEYS,
 )
 
 _VALID_BOOKING_STATUSES = {

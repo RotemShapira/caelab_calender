@@ -3,6 +3,24 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-xl-10 col-lg-11">
+        {% if booking_media.enabled and booking_media.has_file %}
+        <div class="card p-3 mb-4 shadow-sm border-primary">
+            {% if booking_media.caption %}
+            <div class="fw-semibold text-primary mb-2 text-center">{{ booking_media.caption }}</div>
+            {% endif %}
+            <div class="text-center">
+                {% if booking_media.kind == 'video' %}
+                <video src="/media/booking-banner?v={{ booking_media.version }}"
+                       class="w-100 rounded" style="max-height:360px;background:#000;"
+                       controls autoplay muted loop playsinline></video>
+                {% else %}
+                <img src="/media/booking-banner?v={{ booking_media.version }}"
+                     class="img-fluid rounded" style="max-height:360px;object-fit:contain;"
+                     alt="{{ booking_media.caption or 'Lab Notice' }}">
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
         <div class="card p-4">
             <h3 class="mb-3">🧪 Request Equipment / Experiment Time</h3>
 
@@ -100,8 +118,13 @@
                         </div>
                         <div class="form-text mt-2">
                             Select one or more channels to open the monthly calendar below.
-                            <span class="text-muted">(Note: Each user is limited to 3 concurrent potentiostat channels; requesting a 4th+ sends it to the Lab Manager for approval.)</span>
+                            <span class="text-muted">(Note: Each user is limited to 3 concurrent potentiostat channels; requesting a 4th+ sends it to the Lab Manager for approval.{% if pot_open_cfg.enabled %} Unbooked channels become unlimited from <strong>{{ pot_open_cfg.start_day_name }} {{ pot_open_cfg.start_time }}</strong> until <strong>{{ pot_open_cfg.end_day_name }} {{ pot_open_cfg.end_time }}</strong>.{% endif %})</span>
                         </div>
+                        {% if active_pot_window %}
+                        <div class="alert alert-success small py-2 px-3 mt-2 mb-0">
+                            ⚡ <strong>Open Potentiostat Window Active!</strong> Any unbooked channel can be scheduled without the 3-channel limit through <strong>{{ active_pot_window.end_label }}</strong>.
+                        </div>
+                        {% endif %}
                     </div>
                 </div>
 
@@ -114,7 +137,7 @@
                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                             <div>
                                 <h5 class="mb-0" id="calActiveTargetTitle">📅 Monthly Availability Calendar</h5>
-                                <div class="small text-muted">Click any date below to open its 24-hour hourly view and choose your starting hour.</div>
+                                <div class="small text-muted">Click any date below to open its 24-hour hourly view and choose your starting hour. Bookings are open up to <strong>{{ max_advance_days }} days</strong> in advance (through <strong>{{ max_allowed_date }}</strong>).</div>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <button type="button" class="btn btn-outline-secondary btn-sm" id="prevMonthBtn">&laquo; Prev</button>
@@ -134,11 +157,13 @@
 
                         <div class="mt-3 small text-muted d-flex flex-wrap gap-3 align-items-center">
                             <span><span class="badge bg-white text-dark border">&nbsp;&nbsp;</span> Available</span>
-                            <span><span class="badge" style="background-color:#dc3545;">&nbsp;&nbsp;</span> Booked (Full Day — other user)</span>
-                            <span><span class="badge" style="background-color:#f1aeb5;color:#000;">&nbsp;&nbsp;</span> Partially Booked (🕒 — other user)</span>
-                            <span><span class="badge" style="background-color:#198754;">&nbsp;&nbsp;</span> Your existing booking</span>
-                            <span><span class="badge" style="background-color:#dbe9f6;color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Weekend (Fri/Sat)</span>
-                            <span><span class="badge" style="background-color:#e8daef;color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Holiday</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.selected }};">&nbsp;&nbsp;</span> Selected</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.booked_full }};">&nbsp;&nbsp;</span> Booked (Full Day — other user)</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.booked_partial }};color:#000;">&nbsp;&nbsp;</span> Partially Booked (🕒 — other user)</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.my_booking }};">&nbsp;&nbsp;</span> Your existing booking</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.weekend }};color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Weekend (Fri/Sat)</span>
+                            <span><span class="badge" style="background-color:{{ calendar_colors.holiday }};color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Holiday</span>
+                            <span><span class="badge bg-light text-muted border">&nbsp;&nbsp;</span> Beyond {{ max_advance_days }}-day limit</span>
                         </div>
                     </div>
                 </div>
@@ -174,7 +199,7 @@
                         <div class="col-md-3">
                             <label class="form-label small fw-semibold mb-1">Start Date</label>
                             <input type="date" class="form-control form-control-sm" name="start_date" id="startDateInput"
-                                   required min="2020-01-01" max="2100-12-31"
+                                   required min="2020-01-01" max="{{ max_allowed_date }}"
                                    value="{{ form_data.start_date or '' }}">
                         </div>
                         <div class="col-md-3">
@@ -185,7 +210,7 @@
                         <div class="col-md-3">
                             <label class="form-label small fw-semibold mb-1">Until Date (End Date)</label>
                             <input type="date" class="form-control form-control-sm" name="end_date" id="endDateInput"
-                                   required min="2020-01-01" max="2100-12-31"
+                                   required min="2020-01-01" max="{{ max_allowed_date }}"
                                    value="{{ form_data.end_date or '' }}">
                         </div>
                         <div class="col-md-3">
@@ -247,8 +272,20 @@
 <script>
 const DEVICES = {{ devices_payload | tojson }};
 const POTENTIOSTATS = {{ potentiostats | tojson }};
+const CAL_COLORS = {{ calendar_colors | tojson }};
+const MAX_ADVANCE_DAYS = {{ max_advance_days | tojson }};
+const MAX_ALLOWED_DATE = {{ max_allowed_date | tojson }};
+const ACTIVE_POT_WINDOW = {{ active_pot_window | tojson }};
 const INITIAL_EQ_SELECTION = {{ (form_data.equipment_selection or "") | tojson }};
 const PRESELECTED_CHANNELS = new Set({{ (form_data.channel_ids or []) | tojson }});
+
+function contrastText(hex) {
+    if (!hex || hex.length !== 7 || hex[0] !== "#") return "#000000";
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#ffffff" : "#000000";
+}
 
 const userNameSelect = document.getElementById("userNameSelect");
 const eqSelectionInput = document.getElementById("equipmentSelectionInput");
@@ -505,12 +542,28 @@ function renderMonthCalendar() {
     for (let day = 1; day <= daysInMonth; day++) {
         const iso = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
         const cell = document.createElement("td");
-        cell.style.cursor = "pointer";
         cell.style.height = "52px";
+        const isBeyondLimit = iso > MAX_ALLOWED_DATE;
 
         const weekday = new Date(viewYear, viewMonth, day).getDay();
         const isWeekend = (weekday === 5 || weekday === 6);
         const holidayName = (HOLIDAYS_CACHE[viewYear] || {})[iso] || "";
+
+        if (isBeyondLimit) {
+            cell.style.backgroundColor = "#f1f3f5";
+            cell.style.color = "#adb5bd";
+            cell.style.cursor = "not-allowed";
+            cell.textContent = `${day}`;
+            cell.title = `Bookings are only open up to ${MAX_ADVANCE_DAYS} days in advance (through ${MAX_ALLOWED_DATE}).`;
+            row.appendChild(cell);
+            if ((startWeekday + day) % 7 === 0) {
+                bookingMonthBody.appendChild(row);
+                row = document.createElement("tr");
+            }
+            continue;
+        }
+
+        cell.style.cursor = "pointer";
 
         // Inspect all 24 hours of this day
         let otherHours = 0;
@@ -523,28 +576,28 @@ function renderMonthCalendar() {
             if (selectionCoversSlot(iso, h * 60, (h + 1) * 60)) selectedHours++;
         }
 
-        let bg = null, fg = "#000";
+        let bg = null;
         let suffix = "";
         if (otherHours === 24) {
-            bg = "#dc3545"; fg = "#fff";
+            bg = CAL_COLORS.booked_full;
         } else if (otherHours > 0) {
-            bg = "#f1aeb5"; fg = "#000"; suffix = " 🕒";
+            bg = CAL_COLORS.booked_partial; suffix = " 🕒";
         } else if (myHours === 24) {
-            bg = "#198754"; fg = "#fff";
+            bg = CAL_COLORS.my_booking;
         } else if (myHours > 0) {
-            bg = "#a3cfbb"; fg = "#000"; suffix = " 🕒";
+            bg = CAL_COLORS.my_partial; suffix = " 🕒";
         } else if (holidayName) {
-            bg = "#e8daef";
+            bg = CAL_COLORS.holiday;
         } else if (isWeekend) {
-            bg = "#dbe9f6";
+            bg = CAL_COLORS.weekend;
         }
 
         if (bg) {
             cell.style.backgroundColor = bg;
-            cell.style.color = fg;
+            cell.style.color = contrastText(bg);
         }
         if (clickedDateISO === iso || selectedHours > 0) {
-            cell.style.outline = "3px solid #0d6efd";
+            cell.style.outline = `3px solid ${CAL_COLORS.selected}`;
             cell.style.outlineOffset = "-3px";
             cell.style.fontWeight = "bold";
         }
@@ -638,10 +691,10 @@ function renderDayHourlyView(dateISO, shouldScroll) {
         subDiv.style.lineHeight = "1.2";
 
         if (isSelected) {
-            btn.style.backgroundColor = "#0d6efd";
-            btn.style.color = "#fff";
+            btn.style.backgroundColor = CAL_COLORS.selected;
+            btn.style.color = contrastText(CAL_COLORS.selected);
             if (hasOthers) {
-                btn.style.boxShadow = "inset 0 0 0 2px #dc3545";
+                btn.style.boxShadow = `inset 0 0 0 2px ${CAL_COLORS.booked_full}`;
                 const overlapTags = [...new Set(matching.filter(b => b.user_name !== currentUser).map(formatBookingTag))];
                 subDiv.textContent = isMultiChannel
                     ? `⚠️ Overlap (${overlapTags.join(", ")})`
@@ -650,13 +703,13 @@ function renderDayHourlyView(dateISO, shouldScroll) {
                 subDiv.textContent = "✓ Selected";
             }
         } else if (hasOthers) {
-            btn.style.backgroundColor = "#dc3545";
-            btn.style.color = "#fff";
+            btn.style.backgroundColor = CAL_COLORS.booked_full;
+            btn.style.color = contrastText(CAL_COLORS.booked_full);
             const tags = [...new Set(matching.map(formatBookingTag))];
             subDiv.textContent = tags.join(", ");
         } else if (hasMine) {
-            btn.style.backgroundColor = "#198754";
-            btn.style.color = "#fff";
+            btn.style.backgroundColor = CAL_COLORS.my_booking;
+            btn.style.color = contrastText(CAL_COLORS.my_booking);
             const tags = [...new Set(matching.map(formatBookingTag))];
             subDiv.textContent = tags.join(", ");
         } else {
@@ -712,18 +765,50 @@ function handleStartHourClick(dateISO, hour) {
     endTimeInput.focus();
 }
 
+function subtractActivePotWindow(sd, sm, ed, em) {
+    if (!ACTIVE_POT_WINDOW) {
+        return [{ startDate: sd, startMin: sm, endDate: ed, endMin: em }];
+    }
+    const wsd = ACTIVE_POT_WINDOW.start_date;
+    const wsm = ACTIVE_POT_WINDOW.start_min;
+    const wed = ACTIVE_POT_WINDOW.end_date;
+    const wem = ACTIVE_POT_WINDOW.end_min;
+    if (comparePoint(wed, wem, sd, sm) <= 0 || comparePoint(wsd, wsm, ed, em) >= 0) {
+        return [{ startDate: sd, startMin: sm, endDate: ed, endMin: em }];
+    }
+    const parts = [];
+    if (comparePoint(sd, sm, wsd, wsm) < 0) {
+        parts.push({ startDate: sd, startMin: sm, endDate: wsd, endMin: wsm });
+    }
+    if (comparePoint(wed, wem, ed, em) < 0) {
+        parts.push({ startDate: wed, startMin: wem, endDate: ed, endMin: em });
+    }
+    return parts;
+}
+
 function analyzeSubmissionConflicts() {
     const sd = startDateInput.value;
     const ed = endDateInput.value;
     if (!sd || !ed) {
-        return { invalid: false, empty: true, overlapping: [], potOverbookPeak: 0, potOverlappingExisting: [], selectedNames: [] };
+        return { invalid: false, invalidMsg: "", empty: true, overlapping: [], potOverbookPeak: 0, potOverlappingExisting: [], selectedNames: [] };
     }
     const isAllDay = !useHoursInput.value;
     const sm = isAllDay ? 0 : timeToMin(startTimeInput.value, 0);
     const em = isAllDay ? 1440 : timeToMin(endTimeInput.value, 1440);
 
     if (comparePoint(sd, sm, ed, em) >= 0) {
-        return { invalid: true, empty: false, overlapping: [], potOverbookPeak: 0, potOverlappingExisting: [], selectedNames: [] };
+        return { invalid: true, invalidMsg: "End date & time must be after start date & time.", empty: false, overlapping: [], potOverbookPeak: 0, potOverlappingExisting: [], selectedNames: [] };
+    }
+    if (sd > MAX_ALLOWED_DATE || ed > MAX_ALLOWED_DATE) {
+        return {
+            invalid: true,
+            invalidMsg: `Bookings can only be scheduled up to ${MAX_ADVANCE_DAYS} days in advance (latest allowed date: ${MAX_ALLOWED_DATE}).`,
+            empty: false,
+            overlapping: [],
+            potOverbookPeak: 0,
+            potOverlappingExisting: [],
+            selectedNames: [],
+        };
     }
 
     const overlapping = activeBookings.filter(b => {
@@ -738,48 +823,52 @@ function analyzeSubmissionConflicts() {
     let potOverlappingExisting = [];
 
     if (activeCategory === "potentiostat" && selectedNames.length > 0) {
-        potOverlappingExisting = userPotBookings.filter(b => {
-            const bsMin = timeToMin(b.start_time, 0);
-            const beMin = timeToMin(b.end_time, 1440);
-            return comparePoint(sd, sm, b.end_date, beMin) < 0 &&
-                   comparePoint(ed, em, b.start_date, bsMin) > 0;
-        });
+        const nonExemptSegments = subtractActivePotWindow(sd, sm, ed, em);
+        if (nonExemptSegments.length > 0) {
+            potOverlappingExisting = userPotBookings.filter(b => {
+                const bsMin = timeToMin(b.start_time, 0);
+                const beMin = timeToMin(b.end_time, 1440);
+                return comparePoint(sd, sm, b.end_date, beMin) < 0 &&
+                       comparePoint(ed, em, b.start_date, bsMin) > 0;
+            });
 
-        // Sweep-line over the requested window [sd, sm) .. [ed, em)
-        // End events (-1) sort before start events (+1) at identical timestamps
-        // so back-to-back bookings do not count as concurrent.
-        const events = [
-            { date: sd, min: sm, delta: selectedNames.length },
-            { date: ed, min: em, delta: -selectedNames.length },
-        ];
-        potOverlappingExisting.forEach(b => {
-            const bsMin = timeToMin(b.start_time, 0);
-            const beMin = timeToMin(b.end_time, 1440);
-            const clampedStart = comparePoint(b.start_date, bsMin, sd, sm) > 0
-                ? { date: b.start_date, min: bsMin }
-                : { date: sd, min: sm };
-            const clampedEnd = comparePoint(b.end_date, beMin, ed, em) < 0
-                ? { date: b.end_date, min: beMin }
-                : { date: ed, min: em };
-            if (comparePoint(clampedStart.date, clampedStart.min, clampedEnd.date, clampedEnd.min) < 0) {
-                events.push({ date: clampedStart.date, min: clampedStart.min, delta: 1 });
-                events.push({ date: clampedEnd.date, min: clampedEnd.min, delta: -1 });
+            // Sweep-line over each non-exempt sub-interval (outside active open window)
+            for (const seg of nonExemptSegments) {
+                const events = [
+                    { date: seg.startDate, min: seg.startMin, delta: selectedNames.length },
+                    { date: seg.endDate, min: seg.endMin, delta: -selectedNames.length },
+                ];
+                potOverlappingExisting.forEach(b => {
+                    const bsMin = timeToMin(b.start_time, 0);
+                    const beMin = timeToMin(b.end_time, 1440);
+                    const clampedStart = comparePoint(b.start_date, bsMin, seg.startDate, seg.startMin) > 0
+                        ? { date: b.start_date, min: bsMin }
+                        : { date: seg.startDate, min: seg.startMin };
+                    const clampedEnd = comparePoint(b.end_date, beMin, seg.endDate, seg.endMin) < 0
+                        ? { date: b.end_date, min: beMin }
+                        : { date: seg.endDate, min: seg.endMin };
+                    if (comparePoint(clampedStart.date, clampedStart.min, clampedEnd.date, clampedEnd.min) < 0) {
+                        events.push({ date: clampedStart.date, min: clampedStart.min, delta: 1 });
+                        events.push({ date: clampedEnd.date, min: clampedEnd.min, delta: -1 });
+                    }
+                });
+                events.sort((a, b) => {
+                    const cmp = comparePoint(a.date, a.min, b.date, b.min);
+                    if (cmp !== 0) return cmp;
+                    return a.delta - b.delta; // negative (end) before positive (start)
+                });
+                let running = 0;
+                for (const ev of events) {
+                    running += ev.delta;
+                    if (running > potOverbookPeak) potOverbookPeak = running;
+                }
             }
-        });
-        events.sort((a, b) => {
-            const cmp = comparePoint(a.date, a.min, b.date, b.min);
-            if (cmp !== 0) return cmp;
-            return a.delta - b.delta; // negative (end) before positive (start)
-        });
-        let running = 0;
-        for (const ev of events) {
-            running += ev.delta;
-            if (running > potOverbookPeak) potOverbookPeak = running;
         }
     }
 
     return {
         invalid: false,
+        invalidMsg: "",
         empty: false,
         overlapping,
         potOverbookPeak,
@@ -796,7 +885,7 @@ function updateConflictBanner() {
     }
     if (analysis.invalid) {
         liveConflictWarning.className = "alert alert-danger small py-2";
-        liveConflictWarning.textContent = "End date & time must be after start date & time.";
+        liveConflictWarning.textContent = analysis.invalidMsg || "End date & time must be after start date & time.";
         liveConflictWarning.classList.remove("d-none");
         submitBookingBtn.disabled = true;
         return;

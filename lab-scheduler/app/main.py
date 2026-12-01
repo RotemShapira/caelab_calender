@@ -1,21 +1,24 @@
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
+import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote_plus
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from . import backup, cleanup, conflict, holidays, models, notifications, schemas
+from . import backup, cleanup, conflict, holidays, models, notifications, schemas, settings_store
 from .auth import (
     LoginRequiredException,
     PasswordChangeRequiredException,
@@ -116,6 +119,12 @@ def _auto_migrate_schema() -> None:
         if "must_change_password" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 1"))
             logger.info("Added must_change_password column to users table.")
+        if "reset_token_hash" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_hash VARCHAR(64)"))
+            logger.info("Added reset_token_hash column to users table.")
+        if "reset_token_expires_at" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires_at DATETIME"))
+            logger.info("Added reset_token_expires_at column to users table.")
 
         holiday_cols = {
             row[1]
@@ -229,6 +238,7 @@ async def security_and_user_context_middleware(request: Request, call_next):
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
         "script-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; "
+        "media-src 'self'; "
         "frame-ancestors 'none'"
     )
     return response
@@ -380,12 +390,17 @@ async def _on_startup() -> None:
 # User & Admin Login / Logout / Self-Service Password Change
 # ---------------------------------------------------------------------------
 @app.get("/login")
-def login_page(request: Request):
+def login_page(request: Request, reset: int = 0):
     if getattr(request.state, "user", None):
         return RedirectResponse(url="/", status_code=303)
     return templates.TemplateResponse(
         "login.html",
-        {"request": request, "error": None, "username": ""},
+        {
+            "request": request,
+            "error": None,
+            "success": "Your password has been reset. You can now sign in with your new password." if reset else None,
+            "username": "",
+        },
     )
 
 
@@ -471,6 +486,171 @@ def logout(request: Request):
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(SESSION_COOKIE_NAME)
     return resp
+
+
+def _resolve_request_base_url(request: Request, db: Session) -> str:
+    saved = notifications.get_app_base_url(db)
+    if saved:
+        return saved
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() or request.url.scheme.lower()
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if raw_host and _SAFE_HOST_RE.match(raw_host):
+        return f"{proto}://{raw_host}"
+    return ""
+
+
+@app.get("/forgot-password")
+def forgot_password_page(request: Request):
+    if getattr(request.state, "user", None):
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(
+        "forgot_password.html",
+        {"request": request, "error": None, "sent": False, "identifier": ""},
+    )
+
+
+@app.post("/forgot-password")
+def forgot_password_submit(
+    request: Request,
+    identifier: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    verify_same_origin(request)
+    client_ip = get_client_ip(request)
+    clean_id = identifier.strip()
+
+    if not check_and_record_booking_rate_limit(f"pwreset:{client_ip}"):
+        return templates.TemplateResponse(
+            "forgot_password.html",
+            {
+                "request": request,
+                "error": "Too many password reset requests. Please wait a few minutes and try again.",
+                "sent": False,
+                "identifier": clean_id,
+            },
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    notif_cfg = notifications.get_notification_config(db)
+    if not notif_cfg.get("smtp_host"):
+        return templates.TemplateResponse(
+            "forgot_password.html",
+            {
+                "request": request,
+                "error": "Email password reset is not configured on this server yet. Please ask the Lab Admin or Lab Manager to reset your password.",
+                "sent": False,
+                "identifier": clean_id,
+            },
+            status_code=503,
+        )
+
+    if clean_id:
+        user = db.query(User).filter(User.username == clean_id).first()
+        if user is None and "@" in clean_id:
+            user = (
+                db.query(User)
+                .filter(func.lower(User.email) == clean_id.lower())
+                .first()
+            )
+        if user is not None and (user.email or "").strip():
+            raw_token = secrets.token_urlsafe(32)
+            user.reset_token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            user.reset_token_expires_at = datetime.utcnow() + timedelta(minutes=30)
+            db.commit()
+            base_url = _resolve_request_base_url(request, db)
+            reset_url = f"{base_url}/reset-password/{raw_token}" if base_url else f"/reset-password/{raw_token}"
+            notifications.notify_password_reset(user, reset_url, db)
+
+    # Always return a generic success message to prevent username/email enumeration
+    return templates.TemplateResponse(
+        "forgot_password.html",
+        {
+            "request": request,
+            "error": None,
+            "sent": True,
+            "identifier": clean_id,
+        },
+    )
+
+
+def _lookup_valid_reset_user(db: Session, raw_token: str) -> User | None:
+    clean_tok = (raw_token or "").strip()
+    if not clean_tok or len(clean_tok) > 128:
+        return None
+    tok_hash = hashlib.sha256(clean_tok.encode("utf-8")).hexdigest()
+    user = db.query(User).filter(User.reset_token_hash == tok_hash).first()
+    if user is None or user.reset_token_expires_at is None:
+        return None
+    if datetime.utcnow() > user.reset_token_expires_at:
+        return None
+    return user
+
+
+@app.get("/reset-password/{token}")
+def reset_password_page(
+    request: Request,
+    token: str,
+    db: Session = Depends(get_db),
+):
+    user = _lookup_valid_reset_user(db, token)
+    return templates.TemplateResponse(
+        "reset_password.html",
+        {
+            "request": request,
+            "valid": user is not None,
+            "username": user.username if user else None,
+            "token": token.strip(),
+            "errors": None,
+        },
+    )
+
+
+@app.post("/reset-password/{token}")
+def reset_password_submit(
+    request: Request,
+    token: str,
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    verify_same_origin(request)
+    user = _lookup_valid_reset_user(db, token)
+    if user is None:
+        return templates.TemplateResponse(
+            "reset_password.html",
+            {
+                "request": request,
+                "valid": False,
+                "username": None,
+                "token": token.strip(),
+                "errors": ["This password reset link is invalid or has expired. Please request a new one."],
+            },
+            status_code=400,
+        )
+
+    errors = list(validate_password_strength(new_password))
+    if new_password != confirm_password:
+        errors.append("New password and confirmation do not match.")
+
+    if errors:
+        return templates.TemplateResponse(
+            "reset_password.html",
+            {
+                "request": request,
+                "valid": True,
+                "username": user.username,
+                "token": token.strip(),
+                "errors": errors,
+            },
+            status_code=422,
+        )
+
+    user.password_hash = hash_password(new_password)
+    user.must_change_password = False
+    user.reset_token_hash = None
+    user.reset_token_expires_at = None
+    db.commit()
+    return RedirectResponse(url="/login?reset=1", status_code=303)
 
 
 @app.get("/account")
@@ -617,12 +797,7 @@ def account_update_email(
 # ---------------------------------------------------------------------------
 # Authenticated Lab Member: booking submission form & dashboard
 # ---------------------------------------------------------------------------
-@app.get("/")
-def booking_form(
-    request: Request,
-    db: Session = Depends(get_db),
-    current_user: dict = Depends(require_user),
-):
+def _booking_form_context(request: Request, db: Session, current_user: dict) -> dict:
     devices = db.query(Device).order_by(Device.name).all()
     devices_payload = _get_devices_payload(db)
     potentiostats = _get_potentiostats_payload(db)
@@ -631,19 +806,50 @@ def booking_form(
         usernames = _get_allowed_usernames(db)
     else:
         usernames = [current_user["username"]]
-    return templates.TemplateResponse(
-        "index.html",
+
+    max_advance_days = settings_store.get_max_booking_advance_days(db)
+    max_allowed_date = (date.today() + timedelta(days=max_advance_days)).isoformat()
+    pot_open_cfg = settings_store.get_pot_open_window_config(db)
+    active_win = settings_store.get_active_pot_open_window(db)
+    active_pot_window = (
         {
-            "request": request,
-            "errors": None,
-            "form_data": {},
-            "devices": devices,
-            "devices_payload": devices_payload,
-            "potentiostats": potentiostats,
-            "pot_cat_labels": pot_cat_labels,
-            "usernames": usernames,
-        },
+            "start_date": active_win[0].date().isoformat(),
+            "start_min": active_win[0].hour * 60 + active_win[0].minute,
+            "end_date": active_win[1].date().isoformat(),
+            "end_min": active_win[1].hour * 60 + active_win[1].minute,
+            "end_label": active_win[1].strftime("%a %Y-%m-%d %H:%M"),
+        }
+        if active_win
+        else None
     )
+    calendar_colors = settings_store.get_calendar_colors(db)
+    booking_media = settings_store.get_booking_media_config(db)
+
+    return {
+        "request": request,
+        "devices": devices,
+        "devices_payload": devices_payload,
+        "potentiostats": potentiostats,
+        "pot_cat_labels": pot_cat_labels,
+        "usernames": usernames,
+        "max_advance_days": max_advance_days,
+        "max_allowed_date": max_allowed_date,
+        "pot_open_cfg": pot_open_cfg,
+        "active_pot_window": active_pot_window,
+        "calendar_colors": calendar_colors,
+        "booking_media": booking_media,
+    }
+
+
+@app.get("/")
+def booking_form(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_user),
+):
+    ctx = _booking_form_context(request, db, current_user)
+    ctx.update({"errors": None, "form_data": {}})
+    return templates.TemplateResponse("index.html", ctx)
 
 
 @app.post("/bookings")
@@ -661,16 +867,14 @@ def create_booking(
     db: Session = Depends(get_db),
     current_user: dict = Depends(require_user),
 ):
-    devices = db.query(Device).order_by(Device.name).all()
-    devices_payload = _get_devices_payload(db)
+    ctx = _booking_form_context(request, db, current_user)
+    devices = ctx["devices"]
     device_names = {d.name for d in devices}
-    potentiostats = _get_potentiostats_payload(db)
-    pot_cat_labels = _get_potentiostat_category_labels(db)
+    pot_cat_labels = ctx["pot_cat_labels"]
+    usernames = ctx["usernames"]
     if current_user["role"] in ("admin", "manager"):
-        usernames = _get_allowed_usernames(db)
         effective_user_name = user_name.strip()
     else:
-        usernames = [current_user["username"]]
         effective_user_name = current_user["username"]
 
     effective_start_time = start_time.strip() if use_hours else ""
@@ -693,6 +897,15 @@ def create_booking(
         errors.append("Too many booking requests submitted in a short period. Please wait a few minutes and try again.")
     if effective_user_name not in usernames:
         errors.append("Please select a valid user from the dropdown list.")
+
+    # Enforce maximum advance booking horizon (default 60 days, configurable in Admin)
+    max_advance_days = ctx["max_advance_days"]
+    max_allowed_date_obj = date.today() + timedelta(days=max_advance_days)
+    if start_date > max_allowed_date_obj or end_date > max_allowed_date_obj:
+        errors.append(
+            f"Bookings can only be scheduled up to {max_advance_days} days in advance "
+            f"(latest allowed date: {max_allowed_date_obj.isoformat()})."
+        )
 
     # Resolve whether the user picked a General Device or a Potentiostat + Channel(s)
     targets: list[dict] = []  # each: {"equipment": str, "booking_type": str, "pot_name": str|None, "cat": str|None}
@@ -762,20 +975,10 @@ def create_booking(
                 break
 
     if errors or not validated_list:
-        return templates.TemplateResponse(
-            "index.html",
-            {
-                "request": request,
-                "errors": errors,
-                "form_data": form_data,
-                "devices": devices,
-                "devices_payload": devices_payload,
-                "potentiostats": potentiostats,
-                "pot_cat_labels": pot_cat_labels,
-                "usernames": usernames,
-            },
-            status_code=422,
-        )
+        ctx.update({"errors": errors, "form_data": form_data})
+        return templates.TemplateResponse("index.html", ctx, status_code=422)
+
+    active_pot_exempt_window = settings_store.get_active_pot_open_window(db)
 
     created_results: list[dict] = []
     any_conflict = False
@@ -805,6 +1008,7 @@ def create_booking(
                 start_time=validated.start_time,
                 end_time=validated.end_time,
                 exclude_id=None,
+                exempt_window=active_pot_exempt_window,
             )
 
         needs_approval = has_conflict or exceeds_pot_limit
@@ -900,6 +1104,7 @@ def dashboard(
             "bookings": approved,
             "bookings_json": bookings_json,
             "filter_devices": filter_devices,
+            "calendar_colors": settings_store.get_calendar_colors(db),
             "today": date.today(),
         },
     )
@@ -956,6 +1161,7 @@ def potentiostats_dashboard(
             "potentiostats": potentiostats,
             "filter_potentiostats": filter_potentiostats,
             "pot_cat_labels": pot_cat_labels,
+            "calendar_colors": settings_store.get_calendar_colors(db),
             "today": date.today(),
         },
     )
@@ -1292,6 +1498,11 @@ def admin_panel(
     potentiostats = _get_potentiostats_payload(db)
     pot_cat_labels = _get_potentiostat_category_labels(db)
     notif_cfg = notifications.get_notification_config(db)
+    reminder_time = settings_store.get_reminder_time_str(db)
+    calendar_colors = settings_store.get_calendar_colors(db)
+    pot_open_cfg = settings_store.get_pot_open_window_config(db)
+    max_advance_days = settings_store.get_max_booking_advance_days(db)
+    booking_media = settings_store.get_booking_media_config(db)
 
     return templates.TemplateResponse(
         "admin.html",
@@ -1310,10 +1521,269 @@ def admin_panel(
             "potentiostats": potentiostats,
             "pot_cat_labels": pot_cat_labels,
             "notif_cfg": notif_cfg,
+            "reminder_time": reminder_time,
+            "calendar_colors": calendar_colors,
+            "pot_open_cfg": pot_open_cfg,
+            "weekday_options": settings_store.WEEKDAY_OPTIONS,
+            "max_advance_days": max_advance_days,
+            "booking_media": booking_media,
             "is_full_admin": actor["role"] == "admin",
             "actor_username": actor["username"],
             "admin_msg": msg,
             "admin_err": err,
+        },
+    )
+
+
+@app.post("/admin/settings/reminder-time")
+def admin_save_reminder_time(
+    reminder_time: str = Form(...),
+    db: Session = Depends(get_db),
+    _actor: dict = Depends(require_manager_or_admin),
+):
+    clean_t = reminder_time.strip()
+    if not settings_store.is_valid_hhmm(clean_t):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Reminder time must be in 24-hour HH:MM format (e.g. 18:00).')}",
+            status_code=303,
+        )
+    settings_store.set_raw(db, settings_store.SETTING_REMINDER_TIME, clean_t)
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus(f'Night-before reminder email time updated to {clean_t}.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/booking-horizon")
+def admin_save_booking_horizon(
+    max_advance_days: int = Form(...),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    if not (1 <= max_advance_days <= 3650):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Advance booking limit must be between 1 and 3650 days.')}",
+            status_code=303,
+        )
+    settings_store.set_raw(db, settings_store.SETTING_MAX_BOOKING_ADVANCE_DAYS, str(max_advance_days))
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus(f'Bookings are now allowed up to {max_advance_days} day(s) in advance.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/potentiostat-open-window")
+def admin_save_pot_open_window(
+    pot_open_enabled: str = Form(""),
+    start_day: int = Form(3),
+    start_time: str = Form("14:00"),
+    end_day: int = Form(6),
+    end_time: str = Form("08:00"),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    st = start_time.strip()
+    et = end_time.strip()
+    if not (0 <= start_day <= 6 and 0 <= end_day <= 6):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Please select valid days of the week.')}",
+            status_code=303,
+        )
+    if not settings_store.is_valid_hhmm(st) or not settings_store.is_valid_hhmm(et):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Start and end times must be in HH:MM 24-hour format.')}",
+            status_code=303,
+        )
+    enabled_flag = "1" if pot_open_enabled else "0"
+    settings_store.set_raw(db, settings_store.SETTING_POT_OPEN_ENABLED, enabled_flag)
+    settings_store.set_raw(db, settings_store.SETTING_POT_OPEN_START_DAY, str(start_day))
+    settings_store.set_raw(db, settings_store.SETTING_POT_OPEN_START_TIME, st)
+    settings_store.set_raw(db, settings_store.SETTING_POT_OPEN_END_DAY, str(end_day))
+    settings_store.set_raw(db, settings_store.SETTING_POT_OPEN_END_TIME, et)
+    db.commit()
+    s_name = settings_store.WEEKDAY_NAMES[start_day]
+    e_name = settings_store.WEEKDAY_NAMES[end_day]
+    state = f"enabled ({s_name} {st} → {e_name} {et})" if enabled_flag == "1" else "disabled"
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus(f'Potentiostat unlimited-channel open window {state}.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/calendar-colors")
+def admin_save_calendar_colors(
+    reset_defaults: str = Form(""),
+    color_selected: str = Form("#0d6efd"),
+    color_booked_full: str = Form("#dc3545"),
+    color_booked_partial: str = Form("#f1aeb5"),
+    color_my_booking: str = Form("#198754"),
+    color_my_partial: str = Form("#a3cfbb"),
+    color_approved_allday: str = Form("#28a745"),
+    color_approved_partial: str = Form("#20c997"),
+    color_approved_weekend: str = Form("#fd7e14"),
+    color_weekend: str = Form("#dbe9f6"),
+    color_holiday: str = Form("#e8daef"),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    if reset_defaults == "1":
+        for name, default_hex in settings_store.DEFAULT_CALENDAR_COLORS.items():
+            settings_store.set_raw(db, f"{settings_store.COLOR_SETTING_PREFIX}{name}", default_hex)
+        db.commit()
+        return RedirectResponse(
+            url=f"/admin?msg={quote_plus('Calendar colors reset to defaults.')}",
+            status_code=303,
+        )
+
+    submitted = {
+        "selected": color_selected,
+        "booked_full": color_booked_full,
+        "booked_partial": color_booked_partial,
+        "my_booking": color_my_booking,
+        "my_partial": color_my_partial,
+        "approved_allday": color_approved_allday,
+        "approved_partial": color_approved_partial,
+        "approved_weekend": color_approved_weekend,
+        "weekend": color_weekend,
+        "holiday": color_holiday,
+    }
+    for name, val in submitted.items():
+        clean = val.strip().lower()
+        if not settings_store.is_valid_hex_color(clean):
+            return RedirectResponse(
+                url=f"/admin?err={quote_plus(f'Invalid color value for {name}.')}",
+                status_code=303,
+            )
+        settings_store.set_raw(db, f"{settings_store.COLOR_SETTING_PREFIX}{name}", clean)
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus('Calendar colors updated.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/booking-media")
+async def admin_save_booking_media(
+    media_enabled: str = Form(""),
+    media_caption: str = Form(""),
+    media_file: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    enabled_flag = "1" if media_enabled else "0"
+    clean_caption = media_caption.strip()[:200]
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_ENABLED, enabled_flag)
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_CAPTION, clean_caption)
+
+    uploaded_label = ""
+    if media_file is not None and (media_file.filename or "").strip():
+        ext = Path(media_file.filename).suffix.lower()
+        spec = settings_store.ALLOWED_MEDIA_SPECS.get(ext)
+        if spec is None:
+            return RedirectResponse(
+                url=f"/admin?err={quote_plus('Unsupported media type. Allowed: PNG, JPG, GIF, WEBP, MP4, WEBM, MOV.')}",
+                status_code=303,
+            )
+        kind, mime = spec
+        media_dir = settings_store.get_media_dir()
+        tmp_path = media_dir / f"upload_{secrets.token_hex(8)}.tmp"
+        total = 0
+        header = b""
+        try:
+            with open(tmp_path, "wb") as out_f:
+                while True:
+                    chunk = await media_file.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > settings_store.MAX_MEDIA_BYTES:
+                        raise ValueError("Media file is too large (maximum 25 MB).")
+                    if len(header) < 32:
+                        header += chunk[: 32 - len(header)]
+                    out_f.write(chunk)
+            if total == 0:
+                raise ValueError("Uploaded media file is empty.")
+            if not settings_store.detect_media_signature(header, ext):
+                raise ValueError("Uploaded file content does not match its media format.")
+
+            # Clean up any previous booking_media.* files
+            for old_f in media_dir.glob("booking_media.*"):
+                try:
+                    old_f.unlink()
+                except OSError:
+                    pass
+
+            final_name = f"booking_media{ext}"
+            final_path = media_dir / final_name
+            tmp_path.replace(final_path)
+        except ValueError as exc:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            return RedirectResponse(
+                url=f"/admin?err={quote_plus(str(exc))}",
+                status_code=303,
+            )
+        except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            logger.exception("Media upload failed.")
+            return RedirectResponse(
+                url=f"/admin?err={quote_plus(f'Could not save media file: {exc}')}",
+                status_code=303,
+            )
+
+        settings_store.set_raw(db, settings_store.SETTING_MEDIA_FILENAME, final_name)
+        settings_store.set_raw(db, settings_store.SETTING_MEDIA_MIME, mime)
+        settings_store.set_raw(db, settings_store.SETTING_MEDIA_KIND, kind)
+        settings_store.set_raw(db, settings_store.SETTING_MEDIA_VERSION, str(int(time.time())))
+        uploaded_label = f" Uploaded new {kind} ({ext.lstrip('.').upper()})."
+
+    db.commit()
+    state = "enabled" if enabled_flag == "1" else "disabled"
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus(f'Booking page media bracket {state}.{uploaded_label}')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/booking-media/delete")
+def admin_delete_booking_media(
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    media_dir = settings_store.get_media_dir()
+    for old_f in media_dir.glob("booking_media.*"):
+        try:
+            old_f.unlink()
+        except OSError:
+            pass
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_ENABLED, "0")
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_FILENAME, "")
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_MIME, "")
+    settings_store.set_raw(db, settings_store.SETTING_MEDIA_KIND, "")
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus('Removed booking page media file and disabled media bracket.')}",
+        status_code=303,
+    )
+
+
+@app.get("/media/booking-banner")
+def serve_booking_media(
+    db: Session = Depends(get_db),
+    _user: dict = Depends(require_user),
+):
+    cfg = settings_store.get_booking_media_config(db)
+    if not cfg["has_file"] or cfg["file_path"] is None:
+        raise HTTPException(status_code=404, detail="No booking media configured")
+    return FileResponse(
+        path=str(cfg["file_path"]),
+        media_type=cfg["mime"] or "application/octet-stream",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=300",
         },
     )
 

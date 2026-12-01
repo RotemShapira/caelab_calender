@@ -15,12 +15,11 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from . import models, notifications
+from . import models, notifications, settings_store
 
 logger = logging.getLogger("lab_scheduler.cleanup")
 
 DENIED_RETENTION_DAYS = int(os.getenv("DENIED_RETENTION_DAYS", "30"))
-REMINDER_HOUR = int(os.getenv("REMINDER_HOUR", "18"))  # 18:00 (6:00 PM) the night before
 _TICK_INTERVAL_SECONDS = 5 * 60  # check reminders & expired unconfirmed bookings every 5 minutes
 _PURGE_INTERVAL_SECONDS = 24 * 60 * 60
 
@@ -46,9 +45,10 @@ def send_due_booking_reminders(db: Session) -> int:
     now = datetime.now()
     today = now.date()
     tomorrow = today + timedelta(days=1)
+    rem_hour, rem_minute = settings_store.get_reminder_time_tuple(db)
 
     target_dates = [today]
-    if now.hour >= REMINDER_HOUR:
+    if (now.hour, now.minute) >= (rem_hour, rem_minute):
         target_dates.append(tomorrow)
 
     due = (

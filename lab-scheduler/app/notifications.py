@@ -354,3 +354,31 @@ def notify_booking_auto_deleted(booking, db: Session) -> None:
     if not ok:
         logger.warning("Auto-delete email to '%s' (%s) failed: %s", booking.user_name, user_email, err)
 
+
+def notify_password_reset(user: User, reset_url: str, db: Session) -> tuple[bool, str]:
+    """
+    Sends a time-limited single-use password reset link to the user's configured email.
+    """
+    user_email = (user.email or "").strip()
+    if not user_email:
+        return False, "No email configured on this account."
+
+    subject = "[Lab Scheduler] Password Reset Request"
+    message = (
+        f"Hello {user.username},\n\n"
+        f"We received a request to reset your Lab Scheduler password.\n\n"
+        f"Click the link below to choose a new password (valid for 30 minutes):\n"
+        f"  {reset_url}\n\n"
+        f"If you did not request this password reset, you can safely ignore this email — your password will remain unchanged."
+    )
+    ok, err = _send_email_raw(
+        subject=subject,
+        message=message,
+        db=db,
+        recipients_override=[user_email],
+    )
+    if not ok:
+        logger.warning("Password reset email to '%s' (%s) failed: %s", user.username, user_email, err)
+    return ok, err
+
+

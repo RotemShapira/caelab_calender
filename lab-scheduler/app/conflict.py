@@ -13,7 +13,7 @@ Also enforces the per-user Potentiostat concurrency limit:
     given moment. Attempting to book a 4th+ overlapping channel flags the
     request as a conflict (saved as `pending` for Lab Manager / Admin review).
 """
-from datetime import date
+from datetime import date, datetime
 from typing import Iterable, Sequence
 
 from sqlalchemy.orm import Session
@@ -21,6 +21,33 @@ from sqlalchemy.orm import Session
 from . import models
 
 MAX_CONCURRENT_POTENTIOSTAT_CHANNELS = 3
+
+
+def _dt_to_point(dt: datetime) -> tuple[date, int]:
+    return (dt.date(), dt.hour * 60 + dt.minute)
+
+
+def _subtract_window(
+    req_start: tuple[date, int],
+    req_end: tuple[date, int],
+    exempt_window: tuple[datetime, datetime] | None,
+) -> list[tuple[tuple[date, int], tuple[date, int]]]:
+    """
+    Returns the list of non-exempt sub-intervals of `[req_start, req_end)`
+    after subtracting `exempt_window` (e.g., Thursday 14:00 -> Sunday 08:00).
+    """
+    if exempt_window is None:
+        return [(req_start, req_end)]
+    w_start = _dt_to_point(exempt_window[0])
+    w_end = _dt_to_point(exempt_window[1])
+    if w_end <= req_start or w_start >= req_end:
+        return [(req_start, req_end)]
+    parts: list[tuple[tuple[date, int], tuple[date, int]]] = []
+    if req_start < w_start:
+        parts.append((req_start, w_start))
+    if w_end < req_end:
+        parts.append((w_end, req_end))
+    return parts
 
 
 def _time_to_minutes(t: str | None, default_minutes: int) -> int:
@@ -103,15 +130,25 @@ def check_user_potentiostat_channel_limit(
     end_time: str | None = None,
     exclude_id: int | None = None,
     limit: int = MAX_CONCURRENT_POTENTIOSTAT_CHANNELS,
+    exempt_window: tuple[datetime, datetime] | None = None,
 ) -> tuple[bool, list[models.Booking], int]:
     """
     Checks whether adding a potentiostat channel booking for `user_name` over
     [start_date/start_time, end_date/end_time) would exceed `limit` (3)
-    concurrent potentiostat channels at any point in time.
+    concurrent potentiostat channels at any non-exempt point in time.
+
+    If `exempt_window` (e.g. active Thursday 14:00 -> Sunday 08:00 open window)
+    is provided, the 3-channel limit is waived for times inside `exempt_window`
+    so users can schedule unlimited free channels during that window.
 
     Returns (exceeds_limit, overlapping_user_pot_bookings, peak_channel_count_with_new).
     """
     req_start, req_end = _to_interval(start_date, end_date, start_time, end_time)
+    non_exempt_parts = _subtract_window(req_start, req_end, exempt_window)
+    if not non_exempt_parts:
+        # Entire requested booking sits inside the active open-channel window
+        return False, [], 1
+
     query = db.query(models.Booking).filter(
         models.Booking.booking_type == models.BOOKING_TYPE_POTENTIOSTAT,
         models.Booking.user_name == user_name,
@@ -140,23 +177,24 @@ def check_user_potentiostat_channel_limit(
     if not overlapping:
         return False, [], 1
 
-    # Sweep-line over clipped endpoints; -1 sorts before +1 at identical points (half-open intervals)
-    events: list[tuple[tuple[date, int], int]] = []
-    for b in overlapping:
-        b_start, b_end = _to_interval(b.start_date, b.end_date, b.start_time, b.end_time)
-        clipped_start = max(req_start, b_start)
-        clipped_end = min(req_end, b_end)
-        if clipped_start < clipped_end:
-            events.append((clipped_start, 1))
-            events.append((clipped_end, -1))
-
-    events.sort(key=lambda e: (e[0], e[1]))
-    cur = 0
+    # Sweep-line over clipped endpoints inside every non-exempt sub-interval
     max_existing = 0
-    for _, delta in events:
-        cur += delta
-        if cur > max_existing:
-            max_existing = cur
+    for seg_start, seg_end in non_exempt_parts:
+        events: list[tuple[tuple[date, int], int]] = []
+        for b in overlapping:
+            b_start, b_end = _to_interval(b.start_date, b.end_date, b.start_time, b.end_time)
+            clipped_start = max(seg_start, b_start)
+            clipped_end = min(seg_end, b_end)
+            if clipped_start < clipped_end:
+                events.append((clipped_start, 1))
+                events.append((clipped_end, -1))
+
+        events.sort(key=lambda e: (e[0], e[1]))
+        cur = 0
+        for _, delta in events:
+            cur += delta
+            if cur > max_existing:
+                max_existing = cur
 
     peak_with_new = max_existing + 1
     return peak_with_new > limit, overlapping, peak_with_new
