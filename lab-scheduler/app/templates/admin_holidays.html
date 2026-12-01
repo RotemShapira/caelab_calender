@@ -131,9 +131,10 @@
             </tr>
         </thead>
         <tbody>
+            {% set df = request.state.date_format %}
             {% for h in holidays %}
             <tr>
-                <td class="text-nowrap"><strong>{{ h.date.isoformat() }}</strong> ({{ h.date.strftime('%a') }})</td>
+                <td class="text-nowrap"><strong>{{ h.date | fmtdate(df) }}</strong> ({{ h.date.strftime('%a') }})</td>
                 <td>
                     {% if h.source == 'auto' %}
                         <span class="badge bg-info text-dark">Open Calendar</span>
@@ -178,9 +179,10 @@
                 </tr>
             </thead>
             <tbody>
+                {% set df = request.state.date_format %}
                 {% for h in deleted_holidays %}
                 <tr>
-                    <td class="text-nowrap text-muted">{{ h.date.isoformat() }} ({{ h.date.strftime('%a') }})</td>
+                    <td class="text-nowrap text-muted">{{ h.date | fmtdate(df) }} ({{ h.date.strftime('%a') }})</td>
                     <td class="text-muted text-decoration-line-through">{{ h.name }}</td>
                     <td>
                         <form method="post" action="/admin/holidays/{{ h.id }}/restore" class="d-inline">

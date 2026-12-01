@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block title %}My Bookings{% endblock %}
 {% block content %}
+{% set df = request.state.date_format %}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
     <div>
         <h3 class="mb-1">📋 My Bookings</h3>
-        <p class="text-muted mb-0">Showing only bookings created for <strong>{{ username }}</strong>. You can cancel any of your upcoming or pending bookings below.</p>
+        <p class="text-muted mb-0">
+            Showing only bookings created for <strong>{{ username }}</strong>.
+            You can extend (if available) or shorten any active booking, mark an in-progress experiment as ended immediately, or cancel upcoming bookings.
+        </p>
     </div>
     <a href="/" class="btn btn-primary btn-sm">➕ New Booking</a>
 </div>
@@ -25,14 +29,16 @@
         <thead>
             <tr>
                 <th>Device / Channel</th>
-                <th>Dates</th>
-                <th>Hours</th>
+                <th>Booking Range ({{ df }})</th>
                 <th>Status</th>
-                <th>Action</th>
+                <th>Actions</th>
             </tr>
         </thead>
         <tbody>
             {% for b in active_bookings %}
+            {% set is_in_prog = b.id in in_progress_ids %}
+            {% set is_done_today = b.id in ended_today_ids %}
+            {% set span_label = (b.start_date | fmtdate(df)) ~ ' ' ~ b.start_time ~ ' to ' ~ (b.end_date | fmtdate(df)) ~ ' ' ~ b.end_time if (b.start_time and b.end_time) else ((b.start_date | fmtdate(df)) ~ (' to ' ~ (b.end_date | fmtdate(df)) if b.start_date != b.end_date else '') ~ ' (All Day)') %}
             <tr>
                 <td>
                     <strong>{{ b.equipment }}</strong>
@@ -42,24 +48,22 @@
                         </span>
                     {% endif %}
                 </td>
-                <td>
-                    {% if b.start_date == b.end_date %}
-                        {{ b.start_date }}
-                    {% else %}
-                        {{ b.start_date }} → {{ b.end_date }}
-                    {% endif %}
-                </td>
-                <td>
+                <td class="text-nowrap">
                     {% if b.start_time and b.end_time %}
-                        <span class="badge bg-info text-dark">{{ b.time_label }}</span>
+                        <span class="fw-semibold">{{ b.start_date | fmtdate(df) }} {{ b.start_time }}</span>
+                        <span class="text-muted mx-1">to</span>
+                        <span class="fw-semibold">{{ b.end_date | fmtdate(df) }} {{ b.end_time }}</span>
                     {% else %}
-                        <span class="badge bg-light text-dark border">All Day</span>
+                        <span class="fw-semibold">{{ b.start_date | fmtdate(df) }}{% if b.start_date != b.end_date %} to {{ b.end_date | fmtdate(df) }}{% endif %}</span>
+                        <span class="badge bg-light text-dark border ms-1">All Day</span>
                     {% endif %}
                 </td>
                 <td>
                     {% if b.status == 'approved' %}
-                        {% if b.start_date <= today <= b.end_date %}
+                        {% if is_in_prog %}
                             <span class="badge bg-success">Approved (In Progress)</span>
+                        {% elif is_done_today %}
+                            <span class="badge bg-secondary">Completed</span>
                         {% else %}
                             <span class="badge bg-success">Approved</span>
                         {% endif %}
@@ -68,24 +72,47 @@
                         {% else %}
                             <span class="badge bg-warning text-dark border border-warning ms-1">⏰ Needs Confirmation</span>
                             <div class="small text-danger mt-1">
-                                Auto-deletes at {{ b.start_date }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }} if unconfirmed
+                                Auto-deletes at {{ b.start_date | fmtdate(df) }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }} if unconfirmed
                             </div>
                         {% endif %}
                     {% else %}
                         <span class="badge bg-warning text-dark">Pending Manager Approval</span>
                     {% endif %}
                 </td>
-                <td>
-                    {% if b.status == 'approved' and not b.confirmed_at %}
-                    <form method="post" action="/my-bookings/{{ b.id }}/confirm" class="d-inline me-1">
-                        <input type="hidden" name="next_url" value="/my-bookings">
-                        <button type="submit" class="btn btn-sm btn-success">✅ Confirm</button>
-                    </form>
-                    {% endif %}
-                    <form method="post" action="/my-bookings/{{ b.id }}/cancel" class="d-inline"
-                          data-confirm="Are you sure you intend to cancel your booking for {{ b.equipment }} ({{ b.start_date }}{% if b.start_date != b.end_date %} to {{ b.end_date }}{% endif %}, {{ b.time_label }})? This will free the slot immediately.">
-                        <button type="submit" class="btn btn-sm btn-outline-danger">Cancel Booking</button>
-                    </form>
+                <td class="text-nowrap">
+                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                        {% if b.status == 'approved' and not b.confirmed_at %}
+                        <form method="post" action="/my-bookings/{{ b.id }}/confirm" class="d-inline mb-0">
+                            <input type="hidden" name="next_url" value="/my-bookings">
+                            <button type="submit" class="btn btn-sm btn-success">✅ Confirm</button>
+                        </form>
+                        {% endif %}
+
+                        {% if is_in_prog %}
+                        <form method="post" action="/my-bookings/{{ b.id }}/end-now" class="d-inline mb-0"
+                              data-confirm="Confirm that your experiment on {{ b.equipment }} has ended? This will end your booking immediately right now and free the remaining time for other lab members.">
+                            <button type="submit" class="btn btn-sm btn-warning fw-semibold">🏁 Experiment Ended</button>
+                        </form>
+                        {% endif %}
+
+                        {% if not is_done_today %}
+                        <button type="button"
+                                class="btn btn-sm btn-outline-primary open-edit-booking-btn"
+                                data-id="{{ b.id }}"
+                                data-equipment="{{ b.equipment }}"
+                                data-start-date="{{ b.start_date.isoformat() }}"
+                                data-end-date="{{ b.end_date.isoformat() }}"
+                                data-start-time="{{ b.start_time or '' }}"
+                                data-end-time="{{ b.end_time or '' }}">
+                            ✏️ Edit Range
+                        </button>
+
+                        <form method="post" action="/my-bookings/{{ b.id }}/cancel" class="d-inline mb-0"
+                              data-confirm="Are you sure you intend to cancel your booking for {{ b.equipment }} ({{ span_label }})? This will free the slot immediately.">
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Cancel</button>
+                        </form>
+                        {% endif %}
+                    </div>
                 </td>
             </tr>
             {% endfor %}
@@ -104,16 +131,20 @@
             <thead>
                 <tr>
                     <th>Device / Channel</th>
-                    <th>Dates</th>
-                    <th>Hours</th>
+                    <th>Booking Range ({{ df }})</th>
                 </tr>
             </thead>
             <tbody>
                 {% for b in past_bookings %}
                 <tr class="text-muted">
                     <td>{{ b.equipment }}</td>
-                    <td>{{ b.start_date }}{% if b.start_date != b.end_date %} → {{ b.end_date }}{% endif %}</td>
-                    <td>{{ b.time_label }}</td>
+                    <td>
+                        {% if b.start_time and b.end_time %}
+                            {{ b.start_date | fmtdate(df) }} {{ b.start_time }} to {{ b.end_date | fmtdate(df) }} {{ b.end_time }}
+                        {% else %}
+                            {{ b.start_date | fmtdate(df) }}{% if b.start_date != b.end_date %} to {{ b.end_date | fmtdate(df) }}{% endif %} (All Day)
+                        {% endif %}
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -121,4 +152,131 @@
     </div>
 </details>
 {% endif %}
+
+<!-- Edit Booking Range Modal (Extend if available / Shorten if over) -->
+<div id="editBookingModalBackdrop" class="d-none"
+     style="position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:1060;display:flex;align-items:center;justify-content:center;padding:1rem;">
+    <div class="card shadow-lg border-primary" style="max-width:540px;width:100%;">
+        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+            <strong class="mb-0" id="editBookingModalTitle">✏️ Edit Booking Range</strong>
+            <button type="button" class="btn-close btn-close-white" id="closeEditModalBtn" aria-label="Close"></button>
+        </div>
+        <form method="post" action="" id="editBookingForm">
+            <div class="card-body">
+                <p class="small text-muted mb-2">
+                    Extend your booking if the time is available, or shorten it if you finish earlier.
+                </p>
+                <div class="alert alert-light border py-2 px-3 small fw-semibold mb-3" id="editRangePreview"></div>
+
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" role="switch" id="editAllDayCheck" name="all_day" value="1">
+                    <label class="form-check-label small fw-semibold" for="editAllDayCheck">All Day booking</label>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Start Date</label>
+                        <input type="date" class="form-control form-control-sm" name="start_date" id="editStartDate"
+                               required min="2020-01-01" max="{{ max_allowed_date }}">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Start Hour</label>
+                        <input type="time" class="form-control form-control-sm" name="start_time" id="editStartTime">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">End Date</label>
+                        <input type="date" class="form-control form-control-sm" name="end_date" id="editEndDate"
+                               required min="2020-01-01" max="{{ max_allowed_date }}">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">End Hour</label>
+                        <input type="time" class="form-control form-control-sm" name="end_time" id="editEndTime">
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer bg-light d-flex justify-content-end gap-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="cancelEditModalBtn">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm fw-semibold">💾 Save Updated Range</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+const editBackdrop = document.getElementById("editBookingModalBackdrop");
+const editForm = document.getElementById("editBookingForm");
+const editTitle = document.getElementById("editBookingModalTitle");
+const editPreview = document.getElementById("editRangePreview");
+const editAllDay = document.getElementById("editAllDayCheck");
+const editSD = document.getElementById("editStartDate");
+const editST = document.getElementById("editStartTime");
+const editED = document.getElementById("editEndDate");
+const editET = document.getElementById("editEndTime");
+
+function syncEditModalPreview() {
+    const isAllDay = editAllDay.checked;
+    editST.disabled = isAllDay;
+    editET.disabled = isAllDay;
+    editST.required = !isAllDay;
+    editET.required = !isAllDay;
+
+    const sdFmt = window.formatLabDate(editSD.value);
+    const edFmt = window.formatLabDate(editED.value);
+    if (!sdFmt || !edFmt) {
+        editPreview.textContent = "Select start and finish dates/hours below.";
+        return;
+    }
+    if (isAllDay) {
+        editPreview.textContent = sdFmt === edFmt
+            ? `📅 ${sdFmt} (All Day)`
+            : `📅 ${sdFmt} (All Day) to ${edFmt} (All Day)`;
+    } else {
+        editPreview.textContent = `📅 ${sdFmt} ${editST.value || '00:00'} to ${edFmt} ${editET.value || '00:00'}`;
+    }
+}
+
+function closeEditModal() {
+    editBackdrop.classList.add("d-none");
+}
+
+document.querySelectorAll(".open-edit-booking-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-id");
+        const eq = btn.getAttribute("data-equipment");
+        const sd = btn.getAttribute("data-start-date");
+        const ed = btn.getAttribute("data-end-date");
+        const st = btn.getAttribute("data-start-time") || "";
+        const et = btn.getAttribute("data-end-time") || "";
+
+        editForm.action = `/my-bookings/${id}/edit`;
+        editTitle.textContent = `✏️ Edit Range — ${eq}`;
+        editSD.value = sd;
+        editED.value = ed;
+        if (st && et) {
+            editAllDay.checked = false;
+            editST.value = st;
+            editET.value = et;
+        } else {
+            editAllDay.checked = true;
+            editST.value = "09:00";
+            editET.value = "17:00";
+        }
+        syncEditModalPreview();
+        editBackdrop.classList.remove("d-none");
+    });
+});
+
+[editAllDay, editSD, editST, editED, editET].forEach(el => {
+    el.addEventListener("change", syncEditModalPreview);
+    el.addEventListener("input", syncEditModalPreview);
+});
+document.getElementById("closeEditModalBtn").addEventListener("click", closeEditModal);
+document.getElementById("cancelEditModalBtn").addEventListener("click", closeEditModal);
+editBackdrop.addEventListener("click", (e) => {
+    if (e.target === editBackdrop) closeEditModal();
+});
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !editBackdrop.classList.contains("d-none")) closeEditModal();
+});
+</script>
 {% endblock %}

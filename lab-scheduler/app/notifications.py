@@ -264,14 +264,19 @@ def notify_user_booking_status(
     }
     subject_prefix, verb = action_titles.get(action, ("Booking Status Updated", f"status changed to {action}"))
 
+    from . import settings_store
+    df = settings_store.get_date_format(db)
+    span = settings_store.format_booking_span(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time, df
+    )
+
     subject = f"[Lab Scheduler] {subject_prefix}: {booking.equipment}"
     message = (
         f"Hello {booking.user_name},\n\n"
         f"Your booking #{booking.id} {verb} by {actor_name}.\n\n"
         f"Details:\n"
         f"  Device / Channel: {booking.equipment}\n"
-        f"  Dates:            {booking.start_date} to {booking.end_date}\n"
-        f"  Hours:            {booking.time_label}\n"
+        f"  Booking Range:    {span}\n"
         f"  Notes:            {booking.experiment_details or '—'}\n\n"
         f"You can view the latest approved schedule in the Lab Scheduler web app."
     )
@@ -301,22 +306,26 @@ def notify_booking_reminder(booking, confirm_url: str, db: Session) -> bool:
         return False
 
     from . import settings_store
+    df = settings_store.get_date_format(db)
+    start_lbl = settings_store.format_date_value(booking.start_date, df)
+    span = settings_store.format_booking_span(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time, df
+    )
     cutoff_time = booking.start_time or settings_store.get_all_day_confirm_time_str(db)
     link_block = (
         f"Click here to confirm your booking:\n  {confirm_url}\n\n"
         if confirm_url
         else ""
     )
-    subject = f"[Lab Scheduler] Reminder — Please Confirm Your Booking: {booking.equipment} ({booking.start_date})"
+    subject = f"[Lab Scheduler] Reminder — Please Confirm Your Booking: {booking.equipment} ({start_lbl})"
     message = (
         f"Hello {booking.user_name},\n\n"
-        f"This is a reminder that you have an upcoming booking starting on {booking.start_date} at {cutoff_time}:\n\n"
+        f"This is a reminder that you have an upcoming booking starting on {start_lbl} at {cutoff_time}:\n\n"
         f"  Device / Channel: {booking.equipment}\n"
-        f"  Dates:            {booking.start_date} to {booking.end_date}\n"
-        f"  Hours:            {booking.time_label}\n\n"
+        f"  Booking Range:    {span}\n\n"
         f"{link_block}"
         f"You can also confirm by signing in to the Lab Scheduler website (a confirmation prompt will appear on the page and under My Bookings).\n\n"
-        f"IMPORTANT: If this booking is not confirmed before its starting time ({booking.start_date} at {cutoff_time}), "
+        f"IMPORTANT: If this booking is not confirmed before {start_lbl} at {cutoff_time}, "
         f"it will be automatically deleted so other lab members can use the equipment."
     )
     ok, err = _send_email_raw(
@@ -337,13 +346,18 @@ def notify_booking_auto_deleted(booking, db: Session) -> None:
     if not user_email:
         return
 
+    from . import settings_store
+    df = settings_store.get_date_format(db)
+    span = settings_store.format_booking_span(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time, df
+    )
+
     subject = f"[Lab Scheduler] Unconfirmed Booking Automatically Deleted: {booking.equipment}"
     message = (
         f"Hello {booking.user_name},\n\n"
         f"Your booking #{booking.id} was automatically deleted because it was not confirmed before its starting time:\n\n"
         f"  Device / Channel: {booking.equipment}\n"
-        f"  Dates:            {booking.start_date} to {booking.end_date}\n"
-        f"  Hours:            {booking.time_label}\n\n"
+        f"  Booking Range:    {span}\n\n"
         f"The time slot has been released for other lab members. If you still need it, please submit a new booking."
     )
     ok, err = _send_email_raw(

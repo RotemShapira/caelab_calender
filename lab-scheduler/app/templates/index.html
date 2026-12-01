@@ -119,7 +119,7 @@
                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                             <div>
                                 <h5 class="mb-0" id="calActiveTargetTitle">📅 Monthly Availability Calendar</h5>
-                                <div class="small text-muted">Click any date below to open its 24-hour hourly view and choose your starting hour. Bookings are open up to <strong>{{ max_advance_days }} days</strong> in advance (through <strong>{{ max_allowed_date }}</strong>).</div>
+                                <div class="small text-muted">Click any date below to open its 24-hour hourly view and choose your starting hour. Bookings are open up to <strong>{{ max_advance_days }} days</strong> in advance (through <strong>{{ max_allowed_date_display }}</strong>).</div>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <button type="button" class="btn btn-outline-secondary btn-sm" id="prevMonthBtn">&laquo; Prev</button>
@@ -171,32 +171,34 @@
                         <h5 class="mb-0 text-primary">🕒 Confirm Booking Range — Until When?</h5>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="clearSelectionBtn">Clear Selection</button>
                     </div>
-                    <p class="small text-muted mb-3">
+                    <p class="small text-muted mb-2">
                         Choose <strong>until what date and time</strong> you want to book (supports multi-day continuous bookings).
                     </p>
+
+                    <div id="formattedRangeSummary" class="alert alert-primary py-2 px-3 mb-3 fw-semibold small d-none"></div>
 
                     <div id="liveConflictWarning" class="alert alert-warning small py-2 d-none"></div>
 
                     <div class="row g-3 mb-2">
                         <div class="col-md-3">
-                            <label class="form-label small fw-semibold mb-1">Start Date</label>
+                            <label class="form-label small fw-semibold mb-1">Start Date <span class="text-primary fw-normal" id="startDateFmtBadge"></span></label>
                             <input type="date" class="form-control form-control-sm" name="start_date" id="startDateInput"
                                    required min="2020-01-01" max="{{ max_allowed_date }}"
                                    value="{{ form_data.start_date or '' }}">
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label small fw-semibold mb-1">Start Time</label>
+                            <label class="form-label small fw-semibold mb-1">Start Hour</label>
                             <input type="time" class="form-control form-control-sm" name="start_time" id="startTimeInput"
                                    value="{{ form_data.start_time or '' }}">
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label small fw-semibold mb-1">Until Date (End Date)</label>
+                            <label class="form-label small fw-semibold mb-1">Finish Date <span class="text-primary fw-normal" id="endDateFmtBadge"></span></label>
                             <input type="date" class="form-control form-control-sm" name="end_date" id="endDateInput"
                                    required min="2020-01-01" max="{{ max_allowed_date }}"
                                    value="{{ form_data.end_date or '' }}">
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label small fw-semibold mb-1">Until Time (End Time)</label>
+                            <label class="form-label small fw-semibold mb-1">Finish Hour</label>
                             <input type="time" class="form-control form-control-sm" name="end_time" id="endTimeInput"
                                    value="{{ form_data.end_time or '' }}">
                         </div>
@@ -316,6 +318,9 @@ const dayHourlyTitle = document.getElementById("dayHourlyTitle");
 const dayHourlyGrid = document.getElementById("dayHourlyGrid");
 
 const untilWhenSection = document.getElementById("untilWhenSection");
+const formattedRangeSummary = document.getElementById("formattedRangeSummary");
+const startDateFmtBadge = document.getElementById("startDateFmtBadge");
+const endDateFmtBadge = document.getElementById("endDateFmtBadge");
 const liveConflictWarning = document.getElementById("liveConflictWarning");
 const startDateInput = document.getElementById("startDateInput");
 const startTimeInput = document.getElementById("startTimeInput");
@@ -555,7 +560,7 @@ function renderMonthCalendar() {
             cell.style.color = "#adb5bd";
             cell.style.cursor = "not-allowed";
             cell.textContent = `${day}`;
-            cell.title = `Bookings are only open up to ${MAX_ADVANCE_DAYS} days in advance (through ${MAX_ALLOWED_DATE}).`;
+            cell.title = `Bookings are only open up to ${MAX_ADVANCE_DAYS} days in advance (through ${window.formatLabDate(MAX_ALLOWED_DATE)}).`;
             row.appendChild(cell);
             if ((startWeekday + day) % 7 === 0) {
                 bookingMonthBody.appendChild(row);
@@ -658,7 +663,7 @@ function renderDayHourlyView(dateISO, shouldScroll) {
     const yr = parseInt(dateISO.slice(0, 4), 10);
     const holName = (HOLIDAYS_CACHE[yr] || {})[dateISO] || "";
 
-    dayHourlyTitle.textContent = `🕒 Hourly Schedule for ${dateISO}` + (holName ? ` (${holName})` : "");
+    dayHourlyTitle.textContent = `🕒 Hourly Schedule for ${window.formatLabDate(dateISO)}` + (holName ? ` (${holName})` : "");
     dayHourlyGrid.innerHTML = "";
 
     for (let h = 0; h < 24; h++) {
@@ -723,12 +728,12 @@ function renderDayHourlyView(dateISO, shouldScroll) {
 
         if (matching.length) {
             btn.title = matching.map(b =>
-                `${b.user_name} — ${b.equipment} (${b.start_date} ${b.start_time || '00:00'} → ${b.end_date} ${b.end_time || '24:00'})` +
+                `${b.user_name} — ${b.equipment} (${window.formatLabDate(b.start_date)} ${b.start_time || '00:00'} to ${window.formatLabDate(b.end_date)} ${b.end_time || '24:00'})` +
                 (b.status === "pending" ? " [Pending]" : "") +
                 (b.experiment_details ? `: ${b.experiment_details}` : "")
             ).join("\n");
         } else {
-            btn.title = `Click to start booking at ${dateISO} ${pad(h)}:00`;
+            btn.title = `Click to start booking at ${window.formatLabDate(dateISO)} ${pad(h)}:00`;
         }
 
         btn.addEventListener("click", () => handleStartHourClick(dateISO, h));
@@ -803,7 +808,7 @@ function analyzeSubmissionConflicts() {
     if (sd > MAX_ALLOWED_DATE || ed > MAX_ALLOWED_DATE) {
         return {
             invalid: true,
-            invalidMsg: `Bookings can only be scheduled up to ${MAX_ADVANCE_DAYS} days in advance (latest allowed date: ${MAX_ALLOWED_DATE}).`,
+            invalidMsg: `Bookings can only be scheduled up to ${MAX_ADVANCE_DAYS} days in advance (latest allowed date: ${window.formatLabDate(MAX_ALLOWED_DATE)}).`,
             empty: false,
             overlapping: [],
             potOverbookPeak: 0,
@@ -878,7 +883,33 @@ function analyzeSubmissionConflicts() {
     };
 }
 
+function updateFormattedRangeSummary() {
+    const sd = startDateInput.value;
+    const ed = endDateInput.value;
+    startDateFmtBadge.textContent = sd ? `(${window.formatLabDate(sd)})` : "";
+    endDateFmtBadge.textContent = ed ? `(${window.formatLabDate(ed)})` : "";
+    if (!sd || !ed) {
+        formattedRangeSummary.classList.add("d-none");
+        formattedRangeSummary.textContent = "";
+        return;
+    }
+    const sdFmt = window.formatLabDate(sd);
+    const edFmt = window.formatLabDate(ed);
+    const isAllDay = !useHoursInput.value;
+    if (isAllDay) {
+        formattedRangeSummary.textContent = sdFmt === edFmt
+            ? `📅 Selected Booking: ${sdFmt} (All Day)`
+            : `📅 Selected Booking: ${sdFmt} (All Day) to ${edFmt} (All Day)`;
+    } else {
+        const st = startTimeInput.value || "00:00";
+        const et = endTimeInput.value || "00:00";
+        formattedRangeSummary.textContent = `📅 Selected Booking: ${sdFmt} ${st} to ${edFmt} ${et}`;
+    }
+    formattedRangeSummary.classList.remove("d-none");
+}
+
 function updateConflictBanner() {
+    updateFormattedRangeSummary();
     const analysis = analyzeSubmissionConflicts();
     if (analysis.empty) {
         liveConflictWarning.classList.add("d-none");
@@ -896,7 +927,7 @@ function updateConflictBanner() {
     const warnings = [];
     if (analysis.overlapping.length > 0) {
         const summary = analysis.overlapping
-            .map(b => `${b.user_name} (${b.equipment}: ${b.start_date} ${b.start_time || 'All Day'} → ${b.end_date} ${b.end_time || ''})`)
+            .map(b => `${b.user_name} (${b.equipment}: ${window.formatLabDate(b.start_date)} ${b.start_time || 'All Day'} to ${window.formatLabDate(b.end_date)} ${b.end_time || ''})`)
             .join("; ");
         warnings.push(
             `<strong>⚠️ Double-Booking Detected:</strong> Overlaps existing booking(s): ${escapeHtml(summary)}. ` +
@@ -923,7 +954,7 @@ function openConfirmSubmitModal(analysis) {
     const blocks = [];
     if (analysis.overlapping.length > 0) {
         const items = analysis.overlapping.map(b =>
-            `<li><strong>${escapeHtml(b.equipment)}</strong> — booked by <strong>${escapeHtml(b.user_name)}</strong> (${escapeHtml(b.start_date)} ${escapeHtml(b.time_label)})</li>`
+            `<li><strong>${escapeHtml(b.equipment)}</strong> — booked by <strong>${escapeHtml(b.user_name)}</strong> (${escapeHtml(window.formatLabDate(b.start_date))} ${escapeHtml(b.start_time || 'All Day')} to ${escapeHtml(window.formatLabDate(b.end_date))} ${escapeHtml(b.end_time || '')})</li>`
         ).join("");
         blocks.push(
             `<div class="alert alert-danger py-2 mb-2">` +

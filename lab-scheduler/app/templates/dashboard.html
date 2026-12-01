@@ -266,11 +266,11 @@ function showDayDetail(dateKey, bookings, holidayName, shouldScroll) {
     const emptyBox = document.getElementById("dayDetailEmpty");
     const hourlyBox = document.getElementById("hourlyBreakdownContainer");
 
-    title.textContent = "🕒 Hourly Schedule for " + dateKey + (holidayName ? " (" + holidayName + ")" : "");
+    title.textContent = "🕒 Hourly Schedule for " + window.formatLabDate(dateKey) + (holidayName ? " (" + holidayName + ")" : "");
     hourlyBox.innerHTML = "";
 
     if (!bookings.length) {
-        emptyBox.textContent = `No bookings on ${dateKey} for the currently selected machine(s) — all hours are free.`;
+        emptyBox.textContent = `No bookings on ${window.formatLabDate(dateKey)} for the currently selected machine(s) — all hours are free.`;
         emptyBox.classList.remove("d-none");
         card.classList.remove("d-none");
         if (shouldScroll) card.scrollIntoView({ behavior: "smooth", block: "nearest" });

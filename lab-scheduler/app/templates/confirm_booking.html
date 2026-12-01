@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Confirm Booking{% endblock %}
 {% block content %}
+{% set df = request.state.date_format %}
 <div class="row justify-content-center">
     <div class="col-lg-6">
         <div class="card p-4 shadow-sm">
@@ -31,12 +32,8 @@
                         <strong>{{ booking.user_name }}</strong>
                     </li>
                     <li class="list-group-item d-flex justify-content-between">
-                        <span class="text-muted">Date(s)</span>
-                        <strong>{% if booking.start_date == booking.end_date %}{{ booking.start_date }}{% else %}{{ booking.start_date }} → {{ booking.end_date }}{% endif %}</strong>
-                    </li>
-                    <li class="list-group-item d-flex justify-content-between">
-                        <span class="text-muted">Hours</span>
-                        <strong>{{ booking.time_label }}</strong>
+                        <span class="text-muted">Booking Range</span>
+                        <strong>{% if booking.start_time and booking.end_time %}{{ booking.start_date | fmtdate(df) }} {{ booking.start_time }} to {{ booking.end_date | fmtdate(df) }} {{ booking.end_time }}{% else %}{{ booking.start_date | fmtdate(df) }}{% if booking.start_date != booking.end_date %} to {{ booking.end_date | fmtdate(df) }}{% endif %} (All Day){% endif %}</strong>
                     </li>
                 </ul>
                 <div class="d-flex gap-2">
@@ -46,7 +43,7 @@
             {% else %}
                 <h4 class="mb-2">⏰ Confirm Your Lab Booking</h4>
                 <p class="text-muted mb-3">
-                    Please confirm that you will use the reservation below. If not confirmed before its starting time (<strong>{{ booking.start_date }} {{ booking.start_time or request.state.all_day_confirm_time or '09:00' }}</strong>), it will be automatically deleted.
+                    Please confirm that you will use the reservation below. If not confirmed before its starting time (<strong>{{ booking.start_date | fmtdate(df) }} {{ booking.start_time or request.state.all_day_confirm_time or '09:00' }}</strong>), it will be automatically deleted.
                 </p>
                 <ul class="list-group mb-4">
                     <li class="list-group-item d-flex justify-content-between">
@@ -58,12 +55,8 @@
                         <strong>{{ booking.user_name }}</strong>
                     </li>
                     <li class="list-group-item d-flex justify-content-between">
-                        <span class="text-muted">Date(s)</span>
-                        <strong>{% if booking.start_date == booking.end_date %}{{ booking.start_date }}{% else %}{{ booking.start_date }} → {{ booking.end_date }}{% endif %}</strong>
-                    </li>
-                    <li class="list-group-item d-flex justify-content-between">
-                        <span class="text-muted">Hours</span>
-                        <strong>{{ booking.time_label }}</strong>
+                        <span class="text-muted">Booking Range</span>
+                        <strong>{% if booking.start_time and booking.end_time %}{{ booking.start_date | fmtdate(df) }} {{ booking.start_time }} to {{ booking.end_date | fmtdate(df) }} {{ booking.end_time }}{% else %}{{ booking.start_date | fmtdate(df) }}{% if booking.start_date != booking.end_date %} to {{ booking.end_date | fmtdate(df) }}{% endif %} (All Day){% endif %}</strong>
                     </li>
                     {% if booking.experiment_details %}
                     <li class="list-group-item">

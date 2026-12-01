@@ -156,6 +156,7 @@ app = FastAPI(
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
+templates.env.filters["fmtdate"] = settings_store.format_date_value
 
 
 _CACHED_BASE_URL: str = ""
@@ -203,6 +204,7 @@ async def security_and_user_context_middleware(request: Request, call_next):
     request.state.user = get_current_session(request)
     request.state.unconfirmed_bookings = []
     request.state.all_day_confirm_time = "09:00"
+    request.state.date_format = settings_store.DEFAULT_DATE_FORMAT
 
     path = request.url.path
     if not path.startswith(("/static", "/health", "/api/")):
@@ -211,6 +213,7 @@ async def security_and_user_context_middleware(request: Request, call_next):
         db = SessionLocal()
         try:
             request.state.all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
+            request.state.date_format = settings_store.get_date_format(db)
             if user_ctx and not user_ctx.get("must_change_password"):
                 today = date.today()
                 tomorrow = today + timedelta(days=1)
@@ -836,8 +839,11 @@ def _booking_form_context(request: Request, db: Session, current_user: dict) -> 
     else:
         usernames = [current_user["username"]]
 
+    date_format = settings_store.get_date_format(db)
     max_advance_days = settings_store.get_max_booking_advance_days(db)
-    max_allowed_date = (date.today() + timedelta(days=max_advance_days)).isoformat()
+    max_allowed_date_obj = date.today() + timedelta(days=max_advance_days)
+    max_allowed_date = max_allowed_date_obj.isoformat()
+    max_allowed_date_display = settings_store.format_date_value(max_allowed_date_obj, date_format)
     pot_open_cfg = settings_store.get_pot_open_window_config(db)
     active_win = settings_store.get_active_pot_open_window(db)
     active_pot_window = (
@@ -846,7 +852,11 @@ def _booking_form_context(request: Request, db: Session, current_user: dict) -> 
             "start_min": active_win[0].hour * 60 + active_win[0].minute,
             "end_date": active_win[1].date().isoformat(),
             "end_min": active_win[1].hour * 60 + active_win[1].minute,
-            "end_label": active_win[1].strftime("%a %Y-%m-%d %H:%M"),
+            "end_label": (
+                f"{active_win[1].strftime('%a')} "
+                f"{settings_store.format_date_value(active_win[1], date_format)} "
+                f"{active_win[1].strftime('%H:%M')}"
+            ),
         }
         if active_win
         else None
@@ -861,8 +871,10 @@ def _booking_form_context(request: Request, db: Session, current_user: dict) -> 
         "potentiostats": potentiostats,
         "pot_cat_labels": pot_cat_labels,
         "usernames": usernames,
+        "date_format": date_format,
         "max_advance_days": max_advance_days,
         "max_allowed_date": max_allowed_date,
+        "max_allowed_date_display": max_allowed_date_display,
         "pot_open_cfg": pot_open_cfg,
         "active_pot_window": active_pot_window,
         "calendar_colors": calendar_colors,
@@ -1199,6 +1211,14 @@ def potentiostats_dashboard(
 # ---------------------------------------------------------------------------
 # Authenticated User: My Bookings (view & cancel own bookings)
 # ---------------------------------------------------------------------------
+def _booking_is_in_progress(b: models.Booking, now_dt: datetime) -> bool:
+    if b.status != models.STATUS_APPROVED:
+        return False
+    b_start, b_end = conflict._to_interval(b.start_date, b.end_date, b.start_time, b.end_time)
+    now_pt = (now_dt.date(), now_dt.hour * 60 + now_dt.minute)
+    return b_start <= now_pt < b_end
+
+
 @app.get("/my-bookings")
 def my_bookings_page(
     request: Request,
@@ -1208,7 +1228,8 @@ def my_bookings_page(
     current_user: dict = Depends(require_user),
 ):
     uname = current_user["username"]
-    today = date.today()
+    now_dt = datetime.now()
+    today = now_dt.date()
     my_active = (
         db.query(models.Booking)
         .filter(
@@ -1230,7 +1251,17 @@ def my_bookings_page(
         .limit(20)
         .all()
     )
+    in_progress_ids = {b.id for b in my_active if _booking_is_in_progress(b, now_dt)}
+    ended_today_ids = {
+        b.id
+        for b in my_active
+        if b.status == models.STATUS_APPROVED
+        and conflict._to_interval(b.start_date, b.end_date, b.start_time, b.end_time)[1]
+        <= (now_dt.date(), now_dt.hour * 60 + now_dt.minute)
+    }
     pot_cat_labels = _get_potentiostat_category_labels(db)
+    max_advance_days = settings_store.get_max_booking_advance_days(db)
+    max_allowed_date = (today + timedelta(days=max_advance_days)).isoformat()
     return templates.TemplateResponse(
         "my_bookings.html",
         {
@@ -1238,11 +1269,186 @@ def my_bookings_page(
             "username": uname,
             "active_bookings": my_active,
             "past_bookings": my_past,
+            "in_progress_ids": in_progress_ids,
+            "ended_today_ids": ended_today_ids,
             "pot_cat_labels": pot_cat_labels,
+            "max_advance_days": max_advance_days,
+            "max_allowed_date": max_allowed_date,
             "today": today,
             "msg": msg,
             "err": err,
         },
+    )
+
+
+@app.post("/my-bookings/{booking_id}/edit")
+def edit_my_booking(
+    booking_id: int,
+    start_date: date = Form(...),
+    end_date: date = Form(...),
+    all_day: str = Form(""),
+    start_time: str = Form(""),
+    end_time: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_user),
+):
+    booking = db.query(models.Booking).get(booking_id)
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.user_name != current_user["username"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only edit your own bookings.",
+        )
+    if booking.status not in (models.STATUS_APPROVED, models.STATUS_PENDING):
+        return RedirectResponse(
+            url=f"/my-bookings?err={quote_plus('Only active bookings can be edited.')}",
+            status_code=303,
+        )
+
+    fmt_code = settings_store.get_date_format(db)
+    eff_start = None if all_day else (start_time.strip() or None)
+    eff_end = None if all_day else (end_time.strip() or None)
+
+    try:
+        validated = schemas.BookingCreate(
+            user_name=booking.user_name,
+            equipment=booking.equipment,
+            experiment_details=booking.experiment_details or "",
+            start_date=start_date,
+            end_date=end_date,
+            start_time=eff_start,
+            end_time=eff_end,
+        )
+    except ValidationError as exc:
+        err_msg = "; ".join(err["msg"] for err in exc.errors())
+        return RedirectResponse(url=f"/my-bookings?err={quote_plus(err_msg)}", status_code=303)
+
+    max_advance_days = settings_store.get_max_booking_advance_days(db)
+    max_allowed = date.today() + timedelta(days=max_advance_days)
+    if validated.start_date > max_allowed or validated.end_date > max_allowed:
+        max_lbl = settings_store.format_date_value(max_allowed, fmt_code)
+        return RedirectResponse(
+            url=f"/my-bookings?err={quote_plus(f'Bookings can only be scheduled up to {max_advance_days} days in advance (latest allowed date: {max_lbl}).')}",
+            status_code=303,
+        )
+
+    old_start, old_end = conflict._to_interval(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time
+    )
+    new_start, new_end = conflict._to_interval(
+        validated.start_date, validated.end_date, validated.start_time, validated.end_time
+    )
+    is_pure_shorten = old_start <= new_start and new_end <= old_end
+
+    # Check equipment availability (extending or shifting must not collide with another booking)
+    overlaps = conflict.find_conflicts(
+        db,
+        equipment=booking.equipment,
+        start_date=validated.start_date,
+        end_date=validated.end_date,
+        start_time=validated.start_time,
+        end_time=validated.end_time,
+        exclude_id=booking.id,
+    )
+    if overlaps and not is_pure_shorten:
+        first = overlaps[0]
+        span = settings_store.format_booking_span(
+            first.start_date, first.end_date, first.start_time, first.end_time, fmt_code
+        )
+        return RedirectResponse(
+            url=f"/my-bookings?err={quote_plus(f'Cannot extend/change booking: requested time overlaps with {first.user_name} ({span}).')}",
+            status_code=303,
+        )
+
+    # Check 3-channel potentiostat limit if extending outside the previous interval
+    if booking.booking_type == BOOKING_TYPE_POTENTIOSTAT and not is_pure_shorten:
+        active_win = settings_store.get_active_pot_open_window(db)
+        exceeds, _, peak = conflict.check_user_potentiostat_channel_limit(
+            db,
+            user_name=booking.user_name,
+            start_date=validated.start_date,
+            end_date=validated.end_date,
+            start_time=validated.start_time,
+            end_time=validated.end_time,
+            exclude_id=booking.id,
+            exempt_window=active_win,
+        )
+        if exceeds:
+            return RedirectResponse(
+                url=f"/my-bookings?err={quote_plus(f'Cannot extend: that would give you {peak} concurrent potentiostat channels (limit is 3). Submit a new booking request if you need Lab Manager approval.')}",
+                status_code=303,
+            )
+
+    booking.start_date = validated.start_date
+    booking.end_date = validated.end_date
+    booking.start_time = validated.start_time
+    booking.end_time = validated.end_time
+    db.commit()
+
+    new_span = settings_store.format_booking_span(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time, fmt_code
+    )
+    return RedirectResponse(
+        url=f"/my-bookings?msg={quote_plus(f'Updated booking for {booking.equipment}: {new_span}.')}",
+        status_code=303,
+    )
+
+
+@app.post("/my-bookings/{booking_id}/end-now")
+def end_my_booking_now(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_user),
+):
+    booking = db.query(models.Booking).get(booking_id)
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.user_name != current_user["username"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only end your own bookings.",
+        )
+    if booking.status != models.STATUS_APPROVED:
+        return RedirectResponse(
+            url=f"/my-bookings?err={quote_plus('Only active approved bookings can be ended immediately.')}",
+            status_code=303,
+        )
+
+    now_dt = datetime.now()
+    now_pt = (now_dt.date(), now_dt.hour * 60 + now_dt.minute)
+    b_start, b_end = conflict._to_interval(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time
+    )
+    if now_pt >= b_end:
+        return RedirectResponse(
+            url=f"/my-bookings?msg={quote_plus('This booking has already finished.')}",
+            status_code=303,
+        )
+
+    fmt_code = settings_store.get_date_format(db)
+    eq = booking.equipment
+    if now_pt <= b_start:
+        booking.status = models.STATUS_DENIED
+        db.commit()
+        return RedirectResponse(
+            url=f"/my-bookings?msg={quote_plus(f'Ended and released your booking for {eq} immediately.')}",
+            status_code=303,
+        )
+
+    now_hhmm = now_dt.strftime("%H:%M")
+    if not booking.start_time:
+        booking.start_time = "00:00"
+    booking.end_date = now_dt.date()
+    booking.end_time = now_hhmm
+    if booking.confirmed_at is None:
+        booking.confirmed_at = now_dt
+    db.commit()
+
+    end_lbl = f"{settings_store.format_date_value(now_dt.date(), fmt_code)} {now_hhmm}"
+    return RedirectResponse(
+        url=f"/my-bookings?msg={quote_plus(f'Experiment ended for {eq} at {end_lbl}. Remaining time is now available for other lab members.')}",
+        status_code=303,
     )
 
 
@@ -1499,6 +1705,7 @@ def admin_panel(
 
     # Clean summary for >3-channel potentiostat overbookings:
     # shows ONLY who is overbooking, for what date(s), and which channels are overbooked.
+    date_fmt = settings_store.get_date_format(db)
     pot_overbook_summary: dict[int, dict] = {}
     for b in pending:
         if b.id in pot_limit_by_id:
@@ -1509,10 +1716,8 @@ def admin_panel(
                 if ch not in seen_ch:
                     seen_ch.add(ch)
                     unique_channels.append(ch)
-            date_str = (
-                b.start_date.isoformat()
-                if b.start_date == b.end_date
-                else f"{b.start_date.isoformat()} → {b.end_date.isoformat()}"
+            date_str = settings_store.format_booking_span(
+                b.start_date, b.end_date, b.start_time, b.end_time, date_fmt
             )
             pot_overbook_summary[b.id] = {
                 "user_name": b.user_name,
@@ -1526,14 +1731,8 @@ def admin_panel(
     devices = db.query(Device).order_by(Device.name).all()
     potentiostats = _get_potentiostats_payload(db)
     pot_cat_labels = _get_potentiostat_category_labels(db)
-    notif_cfg = notifications.get_notification_config(db)
     reminder_time = settings_store.get_reminder_time_str(db)
     all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
-    calendar_colors = settings_store.get_calendar_colors(db)
-    pot_open_cfg = settings_store.get_pot_open_window_config(db)
-    max_advance_days = settings_store.get_max_booking_advance_days(db)
-    pw_policy = settings_store.get_password_policy(db)
-    booking_media = settings_store.get_booking_media_config(db)
 
     return templates.TemplateResponse(
         "admin.html",
@@ -1551,20 +1750,62 @@ def admin_panel(
             "devices": devices,
             "potentiostats": potentiostats,
             "pot_cat_labels": pot_cat_labels,
-            "notif_cfg": notif_cfg,
             "reminder_time": reminder_time,
             "all_day_confirm_time": all_day_confirm_time,
-            "calendar_colors": calendar_colors,
-            "pot_open_cfg": pot_open_cfg,
-            "weekday_options": settings_store.WEEKDAY_OPTIONS,
-            "max_advance_days": max_advance_days,
-            "pw_policy": pw_policy,
-            "booking_media": booking_media,
             "is_full_admin": actor["role"] == "admin",
             "actor_username": actor["username"],
             "admin_msg": msg,
             "admin_err": err,
         },
+    )
+
+
+@app.get("/admin/system")
+def admin_system_panel(
+    request: Request,
+    msg: str | None = None,
+    err: str | None = None,
+    db: Session = Depends(get_db),
+    admin_username: str = Depends(require_admin),
+):
+    return templates.TemplateResponse(
+        "admin_system.html",
+        {
+            "request": request,
+            "actor_username": admin_username,
+            "is_full_admin": True,
+            "notif_cfg": notifications.get_notification_config(db),
+            "date_format": settings_store.get_date_format(db),
+            "date_format_options": settings_store.DATE_FORMAT_OPTIONS,
+            "calendar_colors": settings_store.get_calendar_colors(db),
+            "pot_open_cfg": settings_store.get_pot_open_window_config(db),
+            "weekday_options": settings_store.WEEKDAY_OPTIONS,
+            "max_advance_days": settings_store.get_max_booking_advance_days(db),
+            "pw_policy": settings_store.get_password_policy(db),
+            "booking_media": settings_store.get_booking_media_config(db),
+            "admin_msg": msg,
+            "admin_err": err,
+        },
+    )
+
+
+@app.post("/admin/settings/date-format")
+def admin_save_date_format(
+    date_format: str = Form("DD/MM/YY"),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    code = date_format.strip().upper()
+    if code not in settings_store.DATE_FORMAT_MAP:
+        return RedirectResponse(
+            url=f"/admin/system?err={quote_plus('Please select a valid date format.')}",
+            status_code=303,
+        )
+    settings_store.set_raw(db, settings_store.SETTING_DATE_FORMAT, code)
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin/system?msg={quote_plus(f'Date format updated to {code}.')}",
+        status_code=303,
     )
 
 
@@ -1599,13 +1840,13 @@ def admin_save_booking_horizon(
 ):
     if not (1 <= max_advance_days <= 3650):
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Advance booking limit must be between 1 and 3650 days.')}",
+            url=f"/admin/system?err={quote_plus('Advance booking limit must be between 1 and 3650 days.')}",
             status_code=303,
         )
     settings_store.set_raw(db, settings_store.SETTING_MAX_BOOKING_ADVANCE_DAYS, str(max_advance_days))
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(f'Bookings are now allowed up to {max_advance_days} day(s) in advance.')}",
+        url=f"/admin/system?msg={quote_plus(f'Bookings are now allowed up to {max_advance_days} day(s) in advance.')}",
         status_code=303,
     )
 
@@ -1620,7 +1861,7 @@ def admin_save_password_policy(
 ):
     if not (4 <= min_length <= 64):
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Minimum password length must be between 4 and 64 characters.')}",
+            url=f"/admin/system?err={quote_plus('Minimum password length must be between 4 and 64 characters.')}",
             status_code=303,
         )
     upper_flag = "1" if require_upper else "0"
@@ -1636,7 +1877,7 @@ def admin_save_password_policy(
     if special_flag == "1":
         parts.append("special character required")
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus('Updated user password requirements: ' + ', '.join(parts) + '.')}",
+        url=f"/admin/system?msg={quote_plus('Updated user password requirements: ' + ', '.join(parts) + '.')}",
         status_code=303,
     )
 
@@ -1655,12 +1896,12 @@ def admin_save_pot_open_window(
     et = end_time.strip()
     if not (0 <= start_day <= 6 and 0 <= end_day <= 6):
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Please select valid days of the week.')}",
+            url=f"/admin/system?err={quote_plus('Please select valid days of the week.')}",
             status_code=303,
         )
     if not settings_store.is_valid_hhmm(st) or not settings_store.is_valid_hhmm(et):
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Start and end times must be in HH:MM 24-hour format.')}",
+            url=f"/admin/system?err={quote_plus('Start and end times must be in HH:MM 24-hour format.')}",
             status_code=303,
         )
     enabled_flag = "1" if pot_open_enabled else "0"
@@ -1674,7 +1915,7 @@ def admin_save_pot_open_window(
     e_name = settings_store.WEEKDAY_NAMES[end_day]
     state = f"enabled ({s_name} {st} → {e_name} {et})" if enabled_flag == "1" else "disabled"
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(f'Potentiostat unlimited-channel open window {state}.')}",
+        url=f"/admin/system?msg={quote_plus(f'Potentiostat unlimited-channel open window {state}.')}",
         status_code=303,
     )
 
@@ -1700,7 +1941,7 @@ def admin_save_calendar_colors(
             settings_store.set_raw(db, f"{settings_store.COLOR_SETTING_PREFIX}{name}", default_hex)
         db.commit()
         return RedirectResponse(
-            url=f"/admin?msg={quote_plus('Calendar colors reset to defaults.')}",
+            url=f"/admin/system?msg={quote_plus('Calendar colors reset to defaults.')}",
             status_code=303,
         )
 
@@ -1720,13 +1961,13 @@ def admin_save_calendar_colors(
         clean = val.strip().lower()
         if not settings_store.is_valid_hex_color(clean):
             return RedirectResponse(
-                url=f"/admin?err={quote_plus(f'Invalid color value for {name}.')}",
+                url=f"/admin/system?err={quote_plus(f'Invalid color value for {name}.')}",
                 status_code=303,
             )
         settings_store.set_raw(db, f"{settings_store.COLOR_SETTING_PREFIX}{name}", clean)
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus('Calendar colors updated.')}",
+        url=f"/admin/system?msg={quote_plus('Calendar colors updated.')}",
         status_code=303,
     )
 
@@ -1750,7 +1991,7 @@ async def admin_save_booking_media(
         spec = settings_store.ALLOWED_MEDIA_SPECS.get(ext)
         if spec is None:
             return RedirectResponse(
-                url=f"/admin?err={quote_plus('Unsupported media type. Allowed: PNG, JPG, GIF, WEBP, MP4, WEBM, MOV.')}",
+                url=f"/admin/system?err={quote_plus('Unsupported media type. Allowed: PNG, JPG, GIF, WEBP, MP4, WEBM, MOV.')}",
                 status_code=303,
             )
         kind, mime = spec
@@ -1789,7 +2030,7 @@ async def admin_save_booking_media(
             if tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
             return RedirectResponse(
-                url=f"/admin?err={quote_plus(str(exc))}",
+                url=f"/admin/system?err={quote_plus(str(exc))}",
                 status_code=303,
             )
         except Exception as exc:
@@ -1797,7 +2038,7 @@ async def admin_save_booking_media(
                 tmp_path.unlink(missing_ok=True)
             logger.exception("Media upload failed.")
             return RedirectResponse(
-                url=f"/admin?err={quote_plus(f'Could not save media file: {exc}')}",
+                url=f"/admin/system?err={quote_plus(f'Could not save media file: {exc}')}",
                 status_code=303,
             )
 
@@ -1810,7 +2051,7 @@ async def admin_save_booking_media(
     db.commit()
     state = "enabled" if enabled_flag == "1" else "disabled"
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(f'Booking page media bracket {state}.{uploaded_label}')}",
+        url=f"/admin/system?msg={quote_plus(f'Booking page media bracket {state}.{uploaded_label}')}",
         status_code=303,
     )
 
@@ -1832,7 +2073,7 @@ def admin_delete_booking_media(
     settings_store.set_raw(db, settings_store.SETTING_MEDIA_KIND, "")
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus('Removed booking page media file and disabled media bracket.')}",
+        url=f"/admin/system?msg={quote_plus('Removed booking page media file and disabled media bracket.')}",
         status_code=303,
     )
 
@@ -1875,7 +2116,7 @@ def admin_save_notifications(
     notifications.set_setting(db, notifications.SETTING_SMTP_FROM, smtp_from)
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus('Collision email notification settings saved.')}",
+        url=f"/admin/system?msg={quote_plus('Collision email notification settings saved.')}",
         status_code=303,
     )
 
@@ -1887,7 +2128,7 @@ def admin_test_notification(
 ):
     ok, detail = notifications.send_test_email(db)
     param = "msg" if ok else "err"
-    return RedirectResponse(url=f"/admin?{param}={quote_plus(detail)}", status_code=303)
+    return RedirectResponse(url=f"/admin/system?{param}={quote_plus(detail)}", status_code=303)
 
 
 @app.get("/admin/data/export")
@@ -1919,14 +2160,14 @@ async def admin_import_data(
     raw_bytes = await backup_file.read(backup.MAX_IMPORT_BYTES + 1)
     if len(raw_bytes) > backup.MAX_IMPORT_BYTES:
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Backup file is too large (maximum 25 MB).')}",
+            url=f"/admin/system?err={quote_plus('Backup file is too large (maximum 25 MB).')}",
             status_code=303,
         )
     try:
         parsed = backup.validate_and_parse_backup(raw_bytes)
     except ValueError as exc:
         return RedirectResponse(
-            url=f"/admin?err={quote_plus(str(exc))}",
+            url=f"/admin/system?err={quote_plus(str(exc))}",
             status_code=303,
         )
 
@@ -1936,7 +2177,7 @@ async def admin_import_data(
     except Exception as exc:
         logger.exception("Data import failed.")
         return RedirectResponse(
-            url=f"/admin?err={quote_plus(f'Import failed (database left unchanged): {exc}')}",
+            url=f"/admin/system?err={quote_plus(f'Import failed (database left unchanged): {exc}')}",
             status_code=303,
         )
 
@@ -1951,7 +2192,7 @@ async def admin_import_data(
         f"{counts['settings']} setting(s)."
     )
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(summary)}",
+        url=f"/admin/system?msg={quote_plus(summary)}",
         status_code=303,
     )
 

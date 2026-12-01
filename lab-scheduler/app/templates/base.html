@@ -21,10 +21,15 @@
                 {% if request.state.user %}
                 <a class="nav-link" href="/my-bookings">My Bookings</a>
                 {% endif %}
-                {% if request.state.user and request.state.user.role in ('admin', 'manager') %}
-                <a class="nav-link" href="/history">History</a>
-                <a class="nav-link" href="/admin">{% if request.state.user.role == 'admin' %}Admin{% else %}Manage{% endif %}</a>
+                {% if request.state.user and request.state.user.role == 'admin' %}
+                <a class="nav-link" href="/admin">Lab Tasks</a>
+                <a class="nav-link" href="/admin/system">⚙️ Admin</a>
                 <a class="nav-link" href="/admin/holidays">Holidays</a>
+                <a class="nav-link" href="/history">History</a>
+                {% elif request.state.user and request.state.user.role == 'manager' %}
+                <a class="nav-link" href="/admin">Manage</a>
+                <a class="nav-link" href="/admin/holidays">Holidays</a>
+                <a class="nav-link" href="/history">History</a>
                 {% else %}
                 <a class="nav-link" href="/admin">Admin</a>
                 {% endif %}
@@ -61,11 +66,15 @@
                 {% for b in request.state.unconfirmed_bookings %}
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 bg-white border rounded p-2">
                     <div class="small">
+                        {% set df = request.state.date_format %}
                         <strong>{{ b.equipment }}</strong>
                         —
-                        {% if b.start_date == b.end_date %}{{ b.start_date }}{% else %}{{ b.start_date }} → {{ b.end_date }}{% endif %}
-                        (<span class="fw-semibold">{{ b.time_label }}</span>)
-                        <span class="text-danger ms-1">Confirm before {{ b.start_date }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }}</span>
+                        {% if b.start_time and b.end_time %}
+                            {{ b.start_date | fmtdate(df) }} {{ b.start_time }} to {{ b.end_date | fmtdate(df) }} {{ b.end_time }}
+                        {% else %}
+                            {{ b.start_date | fmtdate(df) }}{% if b.start_date != b.end_date %} to {{ b.end_date | fmtdate(df) }}{% endif %} (All Day)
+                        {% endif %}
+                        <span class="text-danger ms-1">Confirm before {{ b.start_date | fmtdate(df) }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }}</span>
                     </div>
                     <form method="post" action="/my-bookings/{{ b.id }}/confirm" class="d-inline mb-0">
                         <input type="hidden" name="next_url" value="{{ request.url.path }}">
@@ -79,6 +88,22 @@
         {% block content %}{% endblock %}
     </div>
     <script>
+    window.LAB_DATE_FORMAT = {{ (request.state.date_format or 'DD/MM/YY') | tojson }};
+    window.formatLabDate = function (iso) {
+        if (!iso || typeof iso !== "string" || iso.length < 10) return iso || "";
+        const yyyy = iso.slice(0, 4);
+        const yy = iso.slice(2, 4);
+        const mm = iso.slice(5, 7);
+        const dd = iso.slice(8, 10);
+        switch (window.LAB_DATE_FORMAT) {
+            case "DD/MM/YYYY": return `${dd}/${mm}/${yyyy}`;
+            case "MM/DD/YY":   return `${mm}/${dd}/${yy}`;
+            case "MM/DD/YYYY": return `${mm}/${dd}/${yyyy}`;
+            case "YYYY-MM-DD": return `${yyyy}-${mm}-${dd}`;
+            case "DD/MM/YY":
+            default:           return `${dd}/${mm}/${yy}`;
+        }
+    };
     document.addEventListener("submit", function (e) {
         const form = e.target;
         if (form && form.hasAttribute && form.hasAttribute("data-confirm")) {

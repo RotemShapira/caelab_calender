@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Request Submitted{% endblock %}
 {% block content %}
+{% set df = request.state.date_format %}
 <div class="row justify-content-center">
     <div class="col-lg-7">
         <div class="card p-4">
@@ -11,11 +12,11 @@
                         {% if item.has_conflict %}
                         <h5 class="alert-heading">⚠️ Schedule Conflict Detected — {{ b.equipment }}</h5>
                         <p>Your request for <strong>{{ b.equipment }}</strong>
-                           ({{ b.start_date }} to {{ b.end_date }}, <strong>{{ b.time_label }}</strong>) overlaps with
+                           ({% if b.start_time and b.end_time %}{{ b.start_date | fmtdate(df) }} {{ b.start_time }} to {{ b.end_date | fmtdate(df) }} {{ b.end_time }}{% else %}{{ b.start_date | fmtdate(df) }} to {{ b.end_date | fmtdate(df) }} (All Day){% endif %}) overlaps with
                            {{ item.conflicts|length }} existing request(s):</p>
                         <ul class="mb-2">
                             {% for c in item.conflicts %}
-                            <li>{{ c.user_name }} — {{ c.start_date }} to {{ c.end_date }} ({{ c.time_label }}, status: {{ c.status }})</li>
+                            <li>{{ c.user_name }} — {% if c.start_time and c.end_time %}{{ c.start_date | fmtdate(df) }} {{ c.start_time }} to {{ c.end_date | fmtdate(df) }} {{ c.end_time }}{% else %}{{ c.start_date | fmtdate(df) }} to {{ c.end_date | fmtdate(df) }} (All Day){% endif %} (status: {{ c.status }})</li>
                             {% endfor %}
                         </ul>
                         {% endif %}
@@ -25,7 +26,7 @@
                         <p>A single user is limited to <strong>3 potentiostat channels</strong> at any given time. You already have overlapping potentiostat channel bookings during this period:</p>
                         <ul class="mb-2">
                             {% for ob in item.user_pot_overlaps %}
-                            <li>#{{ ob.id }} {{ ob.equipment }} — {{ ob.start_date }} to {{ ob.end_date }} ({{ ob.time_label }}, status: {{ ob.status }})</li>
+                            <li>#{{ ob.id }} {{ ob.equipment }} — {% if ob.start_time and ob.end_time %}{{ ob.start_date | fmtdate(df) }} {{ ob.start_time }} to {{ ob.end_date | fmtdate(df) }} {{ ob.end_time }}{% else %}{{ ob.start_date | fmtdate(df) }} to {{ ob.end_date | fmtdate(df) }} (All Day){% endif %} (status: {{ ob.status }})</li>
                             {% endfor %}
                         </ul>
                         {% endif %}
@@ -38,7 +39,7 @@
                         <p class="mb-0">No conflicts found. Your booking has been <strong>approved</strong> automatically and now appears on the approved schedule.</p>
                         {% if not b.confirmed_at %}
                         <p class="small mb-0 mt-2">
-                            ⏰ <strong>Reminder:</strong> You will receive a confirmation email the night before (and a prompt when you log in). Please confirm before <strong>{{ b.start_date }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }}</strong>, or the booking will be automatically deleted.
+                            ⏰ <strong>Reminder:</strong> You will receive a confirmation email the night before (and a prompt when you log in). Please confirm before <strong>{{ b.start_date | fmtdate(df) }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }}</strong>, or the booking will be automatically deleted.
                         </p>
                         {% endif %}
                     </div>
@@ -58,8 +59,14 @@
                         </div>
                     {% endfor %}
                 </dd>
-                <dt class="col-sm-4">Dates</dt><dd class="col-sm-8">{{ booking.start_date }} to {{ booking.end_date }}</dd>
-                <dt class="col-sm-4">Hours</dt><dd class="col-sm-8">{{ booking.time_label }}</dd>
+                <dt class="col-sm-4">Booking Range</dt>
+                <dd class="col-sm-8">
+                    {% if booking.start_time and booking.end_time %}
+                        <strong>{{ booking.start_date | fmtdate(df) }} {{ booking.start_time }}</strong> to <strong>{{ booking.end_date | fmtdate(df) }} {{ booking.end_time }}</strong>
+                    {% else %}
+                        <strong>{{ booking.start_date | fmtdate(df) }}</strong>{% if booking.start_date != booking.end_date %} to <strong>{{ booking.end_date | fmtdate(df) }}</strong>{% endif %} (All Day)
+                    {% endif %}
+                </dd>
             </dl>
 
             <div class="d-flex gap-2 mt-3">

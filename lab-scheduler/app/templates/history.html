@@ -21,13 +21,14 @@
             </tr>
         </thead>
         <tbody>
+            {% set df = request.state.date_format %}
             {% for b in bookings %}
             <tr>
                 <td>{{ b.id }}</td>
                 <td><strong>{{ b.equipment }}</strong></td>
                 <td>{{ b.user_name }}</td>
-                <td>{{ b.start_date }}</td>
-                <td>{{ b.end_date }}</td>
+                <td>{{ b.start_date | fmtdate(df) }}</td>
+                <td>{{ b.end_date | fmtdate(df) }}</td>
                 <td>{{ b.time_label }}</td>
                 <td>{{ b.experiment_details or "—" }}</td>
             </tr>

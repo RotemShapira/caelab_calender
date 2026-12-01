@@ -287,11 +287,11 @@ function showDayDetail(dateKey, bookings, holidayName, shouldScroll) {
     const emptyBox = document.getElementById("dayDetailEmpty");
     const hourlyBox = document.getElementById("hourlyBreakdownContainer");
 
-    title.textContent = "⚡ Hourly Potentiostat Schedule for " + dateKey + (holidayName ? " (" + holidayName + ")" : "");
+    title.textContent = "⚡ Hourly Potentiostat Schedule for " + window.formatLabDate(dateKey) + (holidayName ? " (" + holidayName + ")" : "");
     hourlyBox.innerHTML = "";
 
     if (!bookings.length) {
-        emptyBox.textContent = `No potentiostat channel bookings on ${dateKey} for the active filter — all channels are free.`;
+        emptyBox.textContent = `No potentiostat channel bookings on ${window.formatLabDate(dateKey)} for the active filter — all channels are free.`;
         emptyBox.classList.remove("d-none");
         card.classList.remove("d-none");
         if (shouldScroll) card.scrollIntoView({ behavior: "smooth", block: "nearest" });

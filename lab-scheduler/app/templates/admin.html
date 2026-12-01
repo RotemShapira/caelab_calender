@@ -1,16 +1,31 @@
 {% extends "base.html" %}
-{% block title %}{% if is_full_admin %}Admin Panel{% else %}Lab Manager Panel{% endif %}{% endblock %}
+{% block title %}Everyday Lab Tasks{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-1">
-    <h3>{% if is_full_admin %}🛠️ Admin: Booking Resolution &amp; Lab Management{% else %}🛠️ Lab Manager: Bookings, Equipment, Users &amp; Holidays{% endif %}</h3>
-    <div class="d-flex gap-2">
-        <a href="/admin/holidays" class="btn btn-sm btn-outline-primary">📅 Manage Holidays</a>
-        {% if is_full_admin %}
-        <a href="/admin/settings" class="btn btn-sm btn-outline-secondary">⚙️ Admin Account Settings</a>
-        {% endif %}
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+    <div>
+        <h3 class="mb-1">🛠️ Everyday Lab Tasks</h3>
+        <p class="text-muted mb-0">
+            Approve/resolve bookings, manage machine names &amp; statuses, manage lab users, and adjust daily reminder times.
+        </p>
     </div>
 </div>
-<p class="text-muted">
+
+<!-- Clear Split Navigation Tabs -->
+<ul class="nav nav-tabs mb-4">
+    <li class="nav-item">
+        <a class="nav-link active fw-semibold" aria-current="page" href="/admin">🛠️ Everyday Lab Tasks</a>
+    </li>
+    {% if is_full_admin %}
+    <li class="nav-item">
+        <a class="nav-link" href="/admin/system">⚙️ Admin Duties</a>
+    </li>
+    {% endif %}
+    <li class="nav-item">
+        <a class="nav-link" href="/admin/holidays">📅 Holidays</a>
+    </li>
+</ul>
+
+<p class="text-muted small">
     Rows highlighted in yellow have a detected conflict or exceed the 3-channel potentiostat user limit.
     Approving, revoking, or cancelling any booking automatically emails the user (if their email is set).
 </p>
@@ -51,8 +66,13 @@
                 <td><strong>{{ b.equipment }}</strong></td>
                 <td>{{ b.user_name }}</td>
                 <td>
-                    {{ b.start_date }} → {{ b.end_date }}<br>
-                    <span class="badge bg-light text-dark border">{{ b.time_label }}</span>
+                    {% set df = request.state.date_format %}
+                    {% if b.start_time and b.end_time %}
+                        {{ b.start_date | fmtdate(df) }} {{ b.start_time }} → {{ b.end_date | fmtdate(df) }} {{ b.end_time }}
+                    {% else %}
+                        {{ b.start_date | fmtdate(df) }}{% if b.start_date != b.end_date %} → {{ b.end_date | fmtdate(df) }}{% endif %}
+                        <span class="badge bg-light text-dark border">All Day</span>
+                    {% endif %}
                 </td>
                 <td>{{ b.experiment_details or "—" }}</td>
                 <td>
@@ -62,7 +82,7 @@
                         {% for c in conflicts_by_id[b.id] %}
                             <li>
                                 #{{ c.id }} <strong>{{ c.user_name }}</strong>
-                                ({{ c.start_date }}–{{ c.end_date }}, {{ c.time_label }},
+                                ({% if c.start_time and c.end_time %}{{ c.start_date | fmtdate(df) }} {{ c.start_time }}–{{ c.end_date | fmtdate(df) }} {{ c.end_time }}{% else %}{{ c.start_date | fmtdate(df) }}–{{ c.end_date | fmtdate(df) }} All Day{% endif %},
                                 <span class="badge {% if c.status == 'approved' %}bg-success{% else %}bg-warning text-dark{% endif %}">{{ c.status }}</span>)
                             </li>
                         {% endfor %}
@@ -73,7 +93,7 @@
                         <div class="p-2 rounded bg-white border border-warning small">
                             <div class="fw-semibold text-warning-emphasis mb-1">⚡ Potentiostat Overbooking (&gt;3 channels)</div>
                             <div><strong>User:</strong> {{ s.user_name }}</div>
-                            <div><strong>Date:</strong> {{ s.date_label }} ({{ s.time_label }})</div>
+                            <div><strong>Range:</strong> {{ s.date_label }}</div>
                             <div class="mt-1">
                                 <strong>Overbooked Channels ({{ s.channels|length }}):</strong>
                                 <div class="d-flex flex-wrap gap-1 mt-1">
@@ -124,11 +144,12 @@
         <thead><tr><th>#</th><th>Device / Channel</th><th>User</th><th>Dates</th><th>Hours</th><th>Action</th></tr></thead>
         <tbody>
             {% for b in approved %}
+            {% set df = request.state.date_format %}
             <tr>
                 <td>{{ b.id }}</td>
                 <td>{{ b.equipment }}</td>
                 <td>{{ b.user_name }}</td>
-                <td>{{ b.start_date }} → {{ b.end_date }}</td>
+                <td>{{ b.start_date | fmtdate(df) }} → {{ b.end_date | fmtdate(df) }}</td>
                 <td>{{ b.time_label }}</td>
                 <td>
                     <form method="post" action="/admin/bookings/{{ b.id }}/deny" class="d-inline"
@@ -153,11 +174,12 @@
         <thead><tr><th>#</th><th>Device / Channel</th><th>User</th><th>Dates</th><th>Hours</th><th>Action</th></tr></thead>
         <tbody>
             {% for b in denied %}
+            {% set df = request.state.date_format %}
             <tr>
                 <td>{{ b.id }}</td>
                 <td>{{ b.equipment }}</td>
                 <td>{{ b.user_name }}</td>
-                <td>{{ b.start_date }} → {{ b.end_date }}</td>
+                <td>{{ b.start_date | fmtdate(df) }} → {{ b.end_date | fmtdate(df) }}</td>
                 <td>{{ b.time_label }}</td>
                 <td class="text-nowrap">
                     {% if b.id in denied_conflicts_by_id %}
@@ -388,88 +410,14 @@
 </div>
 
 <!-- --------------------------------------------------------------------- -->
-<!-- Schedule Collision Notification Email (Admin) & Add Lab User          -->
+<!-- Add Lab User & Reminder / All-Day Confirmation Time (Everyday Tasks)  -->
 <!-- --------------------------------------------------------------------- -->
 <div class="row g-4 mt-1">
-    {% if is_full_admin %}
-    <div class="col-lg-6">
-        <div class="card p-4 h-100">
-            <h5 class="mb-2">📧 Email Notifications &amp; Outgoing SMTP</h5>
-            <p class="text-muted small mb-3">
-                Set who receives collision / &gt;3-channel alerts, and configure the outgoing SMTP server used for both manager alerts and user approval/cancellation emails.
-            </p>
-
-            {% if notif_cfg.notify_email_to and not notif_cfg.smtp_host %}
-            <div class="alert alert-warning small py-2">
-                <strong>Outgoing SMTP server is not configured yet!</strong> Fill in the <em>Outgoing SMTP Server Settings</em> below (e.g., Gmail: <code>smtp.gmail.com</code>, port <code>587</code>, your Gmail address, and a 16-character Google App Password).
-            </div>
-            {% endif %}
-
-            <form method="post" action="/admin/notifications">
-                <div class="mb-3">
-                    <label class="form-label">Manager / Admin Alert Email(s)</label>
-                    <input type="text" class="form-control" name="notify_email_to"
-                           placeholder="e.g. lab-admin@technion.ac.il (comma-separated for multiple)"
-                           value="{{ notif_cfg.notify_email_to or '' }}">
-                </div>
-
-                <details class="mb-3" {% if not notif_cfg.smtp_host %}open{% endif %}>
-                    <summary class="small text-secondary fw-semibold" style="cursor:pointer;">
-                        Outgoing SMTP Server Settings (Required to Send Emails)
-                        {% if notif_cfg.smtp_host %}
-                            <span class="badge bg-success ms-1">Configured ({{ notif_cfg.smtp_host }})</span>
-                        {% else %}
-                            <span class="badge bg-warning text-dark ms-1">Required</span>
-                        {% endif %}
-                    </summary>
-                    <div class="mt-2 p-3 bg-light rounded border">
-                        <div class="row g-2">
-                            <div class="col-8">
-                                <label class="form-label small mb-1">SMTP Host</label>
-                                <input type="text" class="form-control form-control-sm" name="smtp_host"
-                                       placeholder="smtp.gmail.com" value="{{ notif_cfg.smtp_host or '' }}">
-                            </div>
-                            <div class="col-4">
-                                <label class="form-label small mb-1">SMTP Port</label>
-                                <input type="number" class="form-control form-control-sm" name="smtp_port"
-                                       value="{{ notif_cfg.smtp_port or '587' }}">
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small mb-1">Sender Email (SMTP User)</label>
-                                <input type="text" class="form-control form-control-sm" name="smtp_user"
-                                       placeholder="your-email@gmail.com" value="{{ notif_cfg.smtp_user or '' }}">
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small mb-1">SMTP App Password</label>
-                                <input type="password" class="form-control form-control-sm" name="smtp_password"
-                                       placeholder="{% if notif_cfg.smtp_password %}•••••••• (saved){% else %}16-char App Password{% endif %}">
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label small mb-1">From Address (optional)</label>
-                                <input type="text" class="form-control form-control-sm" name="smtp_from"
-                                       placeholder="Defaults to Sender Email" value="{{ notif_cfg.smtp_from or '' }}">
-                            </div>
-                        </div>
-                        <div class="form-text mt-2">
-                            Using Gmail? Enable 2-Step Verification on your Google account, create an <strong>App Password</strong> at <code>myaccount.google.com/apppasswords</code>, and paste that 16-character password above.
-                        </div>
-                    </div>
-                </details>
-
-                <div class="d-flex gap-2">
-                    <button type="submit" class="btn btn-primary btn-sm">Save Notification Settings</button>
-                    <button type="submit" formaction="/admin/notifications/test" class="btn btn-outline-secondary btn-sm">✉️ Send Test Email</button>
-                </div>
-            </form>
-        </div>
-    </div>
-    {% endif %}
-
     <div class="col-lg-6">
         <div class="card p-4 h-100">
             <h5 class="mb-2">👥 Add Lab User</h5>
             <p class="text-muted small mb-3">
-                Create a login account for a lab member with an email address (used for approval/revocation/cancellation notifications) and a default password.
+                Create a login account for a lab member with an email address (used for approval/revocation/cancellation notifications and password reset) and a default password.
             </p>
             <form method="post" action="/admin/users/create">
                 <div class="mb-3">
@@ -488,6 +436,32 @@
                            placeholder="e.g. Lab2026!">
                 </div>
                 <button type="submit" class="btn btn-success btn-sm">➕ Add User</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card p-4 h-100">
+            <h5 class="mb-2">⏰ Booking Reminder &amp; All-Day Confirmation Time</h5>
+            <p class="text-muted small mb-3">
+                Configure when the night-before reminder email is sent and the confirmation deadline for <strong>All-Day</strong> bookings (checked every 5 minutes in server local time). Multi-day bookings only require confirmation <strong>once</strong> before their start date.
+            </p>
+            <form method="post" action="/admin/settings/reminder-time">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold mb-1">Send Night-Before Reminder At (24h)</label>
+                    <input type="time" class="form-control form-control-sm" name="reminder_time"
+                           value="{{ reminder_time }}" required style="max-width: 190px;">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold mb-1">All-Day Booking Confirmation Cutoff (24h)</label>
+                    <input type="time" class="form-control form-control-sm" name="all_day_confirm_time"
+                           value="{{ all_day_confirm_time }}" required style="max-width: 190px;">
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Save Times</button>
+                <div class="form-text mt-3">
+                    Reminder sent at <strong>{{ reminder_time }}</strong> the evening before start date.
+                    <strong>All-Day</strong> bookings must be confirmed before <strong>{{ all_day_confirm_time }}</strong> on their start date or they are automatically deleted.
+                </div>
             </form>
         </div>
     </div>
@@ -563,338 +537,6 @@
             {% endfor %}
         </tbody>
     </table>
-</div>
-{% endif %}
-
-<!-- --------------------------------------------------------------------- -->
-<!-- Night-Before Reminder & All-Day Confirmation Time (Admin & Manager)   -->
-<!-- --------------------------------------------------------------------- -->
-<div class="card p-4 mt-4">
-    <h5 class="mb-1">⏰ Booking Reminder &amp; All-Day Confirmation Time</h5>
-    <p class="text-muted small mb-3">
-        Configure when the night-before reminder email is sent and the confirmation deadline for <strong>All-Day</strong> bookings (checked every 5 minutes in server local time). Multi-day bookings only require confirmation <strong>once</strong> before their start date.
-    </p>
-    <form method="post" action="/admin/settings/reminder-time" class="row g-3 align-items-end">
-        <div class="col-auto">
-            <label class="form-label small fw-semibold mb-1">Send Night-Before Reminder At (24h)</label>
-            <input type="time" class="form-control form-control-sm" name="reminder_time"
-                   value="{{ reminder_time }}" required style="width: 170px;">
-        </div>
-        <div class="col-auto">
-            <label class="form-label small fw-semibold mb-1">All-Day Booking Confirmation Cutoff (24h)</label>
-            <input type="time" class="form-control form-control-sm" name="all_day_confirm_time"
-                   value="{{ all_day_confirm_time }}" required style="width: 170px;">
-        </div>
-        <div class="col-auto">
-            <button type="submit" class="btn btn-primary btn-sm">Save Times</button>
-        </div>
-        <div class="col-12">
-            <div class="form-text">
-                Current settings: Reminder sent at <strong>{{ reminder_time }}</strong> the evening before start date.
-                Hourly bookings must be confirmed before their starting hour; <strong>All-Day</strong> bookings must be confirmed before <strong>{{ all_day_confirm_time }}</strong> on their start date or they are automatically deleted.
-            </div>
-        </div>
-    </form>
-</div>
-
-{% if is_full_admin %}
-<!-- --------------------------------------------------------------------- -->
-<!-- Booking Advance Horizon & Potentiostat Open Window (Admin Only)       -->
-<!-- --------------------------------------------------------------------- -->
-<div class="row g-4 mt-1">
-    <div class="col-lg-5">
-        <div class="card p-4 h-100">
-            <h5 class="mb-1">📆 Advance Booking Limit</h5>
-            <p class="text-muted small mb-3">
-                Control how many days in advance users can schedule bookings for all devices and potentiostats (default: 60 days).
-            </p>
-            <form method="post" action="/admin/settings/booking-horizon" class="row g-2 align-items-end">
-                <div class="col-7">
-                    <label class="form-label small fw-semibold mb-1">Maximum Days in Advance</label>
-                    <input type="number" class="form-control form-control-sm" name="max_advance_days"
-                           min="1" max="3650" value="{{ max_advance_days }}" required>
-                </div>
-                <div class="col-5">
-                    <button type="submit" class="btn btn-primary btn-sm w-100">Save Limit</button>
-                </div>
-            </form>
-            <div class="form-text mt-2">
-                Applies to both General Devices and Potentiostats across the calendar and submission form.
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-7">
-        <div class="card p-4 h-100">
-            <h5 class="mb-1">⚡ Potentiostat Unlimited-Channel Open Window</h5>
-            <p class="text-muted small mb-3">
-                If potentiostat channels remain unbooked when the open window begins (default: <strong>Thursday 14:00</strong>), users may schedule <strong>as many free channels as they want</strong> until the window ends (default: <strong>Sunday 08:00</strong>) without triggering the 3-channel limit.
-            </p>
-            <form method="post" action="/admin/settings/potentiostat-open-window">
-                <div class="form-check form-switch mb-3">
-                    <input class="form-check-input" type="checkbox" role="switch" id="potOpenEnabledSwitch"
-                           name="pot_open_enabled" value="1" {% if pot_open_cfg.enabled %}checked{% endif %}>
-                    <label class="form-check-label small fw-semibold" for="potOpenEnabledSwitch">
-                        Enable unlimited free potentiostat channels during the open window
-                    </label>
-                </div>
-                <div class="row g-2 mb-3">
-                    <div class="col-sm-6">
-                        <label class="form-label small fw-semibold mb-1">Window Start (Release Time)</label>
-                        <div class="input-group input-group-sm">
-                            <select class="form-select" name="start_day">
-                                {% for d_idx, d_name in weekday_options %}
-                                <option value="{{ d_idx }}" {% if pot_open_cfg.start_day == d_idx %}selected{% endif %}>{{ d_name }}</option>
-                                {% endfor %}
-                            </select>
-                            <input type="time" class="form-control" name="start_time" value="{{ pot_open_cfg.start_time }}" required>
-                        </div>
-                    </div>
-                    <div class="col-sm-6">
-                        <label class="form-label small fw-semibold mb-1">Window End</label>
-                        <div class="input-group input-group-sm">
-                            <select class="form-select" name="end_day">
-                                {% for d_idx, d_name in weekday_options %}
-                                <option value="{{ d_idx }}" {% if pot_open_cfg.end_day == d_idx %}selected{% endif %}>{{ d_name }}</option>
-                                {% endfor %}
-                            </select>
-                            <input type="time" class="form-control" name="end_time" value="{{ pot_open_cfg.end_time }}" required>
-                        </div>
-                    </div>
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm">Save Potentiostat Open Window</button>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- --------------------------------------------------------------------- -->
-<!-- User Password Requirements (Admin Only)                               -->
-<!-- --------------------------------------------------------------------- -->
-<div class="card p-4 mt-4">
-    <h5 class="mb-1">🔐 User Password Requirements</h5>
-    <p class="text-muted small mb-3">
-        Configure the rules enforced when lab users set a password on first login, change their password, or reset their password via email.
-    </p>
-    <form method="post" action="/admin/settings/password-policy" class="row g-3 align-items-center">
-        <div class="col-auto">
-            <label class="form-label small fw-semibold mb-1">Minimum Length</label>
-            <input type="number" class="form-control form-control-sm" name="min_length"
-                   min="4" max="64" value="{{ pw_policy.min_length }}" required style="width: 110px;">
-        </div>
-        <div class="col-auto pt-3">
-            <div class="form-check form-switch">
-                <input class="form-check-input" type="checkbox" role="switch" id="pwReqUpperCheck"
-                       name="require_upper" value="1" {% if pw_policy.require_upper %}checked{% endif %}>
-                <label class="form-check-label small fw-semibold" for="pwReqUpperCheck">
-                    Require capital letter (A–Z)
-                </label>
-            </div>
-        </div>
-        <div class="col-auto pt-3">
-            <div class="form-check form-switch">
-                <input class="form-check-input" type="checkbox" role="switch" id="pwReqSpecialCheck"
-                       name="require_special" value="1" {% if pw_policy.require_special %}checked{% endif %}>
-                <label class="form-check-label small fw-semibold" for="pwReqSpecialCheck">
-                    Require special character (e.g. !@#$%)
-                </label>
-            </div>
-        </div>
-        <div class="col-auto pt-3">
-            <button type="submit" class="btn btn-primary btn-sm">Save Password Policy</button>
-        </div>
-    </form>
-</div>
-
-<!-- --------------------------------------------------------------------- -->
-<!-- Calendar Colors Customization (Admin Only)                            -->
-<!-- --------------------------------------------------------------------- -->
-<div class="card p-4 mt-4">
-    <h5 class="mb-1">🎨 Calendar Colors</h5>
-    <p class="text-muted small mb-3">
-        Customize the highlight and status colors displayed across the Booking Calendar and Approved Schedules. Text contrast adjusts automatically.
-    </p>
-    <form method="post" action="/admin/settings/calendar-colors">
-        <div class="row g-3 mb-3">
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Selected Date / Hour</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_selected" value="{{ calendar_colors.selected }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Booked Full Day (Other User)</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_booked_full" value="{{ calendar_colors.booked_full }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Partially Booked (Other User)</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_booked_partial" value="{{ calendar_colors.booked_partial }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Your Booking / Hourly Slot</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_my_booking" value="{{ calendar_colors.my_booking }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Your Partial Booking</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_my_partial" value="{{ calendar_colors.my_partial }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Approved: All Day</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_approved_allday" value="{{ calendar_colors.approved_allday }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Approved: Partial Hours</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_approved_partial" value="{{ calendar_colors.approved_partial }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Approved: Weekend</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_approved_weekend" value="{{ calendar_colors.approved_weekend }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Weekend (Fri / Sat)</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_weekend" value="{{ calendar_colors.weekend }}">
-            </div>
-            <div class="col-6 col-md-4 col-lg-3">
-                <label class="form-label small fw-semibold mb-1">Holiday</label>
-                <input type="color" class="form-control form-control-color w-100" name="color_holiday" value="{{ calendar_colors.holiday }}">
-            </div>
-        </div>
-        <div class="d-flex gap-2 flex-wrap">
-            <button type="submit" class="btn btn-primary btn-sm">Save Calendar Colors</button>
-            <button type="submit" name="reset_defaults" value="1" class="btn btn-outline-secondary btn-sm">Reset to Defaults</button>
-        </div>
-    </form>
-</div>
-
-<!-- --------------------------------------------------------------------- -->
-<!-- Booking Page Media Bracket (Photo or Short Movie, Admin Only)         -->
-<!-- --------------------------------------------------------------------- -->
-<div class="card p-4 mt-4">
-    <h5 class="mb-1">🎬 Booking Page Media Bracket</h5>
-    <p class="text-muted small mb-3">
-        Upload a photo (<code>PNG</code>, <code>JPG</code>, <code>GIF</code>, <code>WEBP</code>) or short video (<code>MP4</code>, <code>WEBM</code>, <code>MOV</code>, up to 25 MB) to display and play on the Booking Page. Use the checkbox below to enable or disable it anytime.
-    </p>
-    <div class="row g-4 align-items-start">
-        <div class="col-lg-7">
-            <form method="post" action="/admin/settings/booking-media" enctype="multipart/form-data">
-                <div class="form-check form-switch mb-3">
-                    <input class="form-check-input" type="checkbox" role="switch" id="mediaEnabledCheck"
-                           name="media_enabled" value="1" {% if booking_media.enabled %}checked{% endif %}>
-                    <label class="form-check-label fw-semibold small" for="mediaEnabledCheck">
-                        Show media bracket on the Booking Page
-                    </label>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold mb-1">Optional Title / Caption</label>
-                    <input type="text" class="form-control form-control-sm" name="media_caption"
-                           maxlength="200" placeholder="e.g. Lab Notice or Instrument Demo"
-                           value="{{ booking_media.caption or '' }}">
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold mb-1">
-                        Upload Photo or Short Movie {% if booking_media.has_file %}<span class="text-muted fw-normal">(leave blank to keep current file)</span>{% endif %}
-                    </label>
-                    <input type="file" class="form-control form-control-sm" name="media_file"
-                           accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime">
-                </div>
-                <div class="d-flex gap-2 flex-wrap">
-                    <button type="submit" class="btn btn-primary btn-sm">Save Media Settings</button>
-                </div>
-            </form>
-            {% if booking_media.has_file %}
-            <form method="post" action="/admin/settings/booking-media/delete" class="mt-2"
-                  data-confirm="Delete the uploaded media file and disable the booking page media bracket?">
-                <button type="submit" class="btn btn-outline-danger btn-sm">🗑️ Remove Uploaded Media</button>
-            </form>
-            {% endif %}
-        </div>
-        <div class="col-lg-5">
-            <div class="p-2 bg-light rounded border text-center">
-                <div class="small fw-semibold text-muted mb-2">
-                    Current Preview
-                    {% if booking_media.enabled and booking_media.has_file %}
-                        <span class="badge bg-success ms-1">Visible on Booking Page</span>
-                    {% elif booking_media.has_file %}
-                        <span class="badge bg-secondary ms-1">Hidden (Disabled)</span>
-                    {% else %}
-                        <span class="badge bg-light text-dark border ms-1">No File Uploaded</span>
-                    {% endif %}
-                </div>
-                {% if booking_media.has_file %}
-                    {% if booking_media.kind == 'video' %}
-                    <video src="/media/booking-banner?v={{ booking_media.version }}"
-                           class="w-100 rounded" style="max-height:220px;background:#000;"
-                           controls muted loop playsinline></video>
-                    {% else %}
-                    <img src="/media/booking-banner?v={{ booking_media.version }}"
-                         class="img-fluid rounded" style="max-height:220px;object-fit:contain;"
-                         alt="Booking page media preview">
-                    {% endif %}
-                    {% if booking_media.caption %}
-                    <div class="small text-muted mt-1">{{ booking_media.caption }}</div>
-                    {% endif %}
-                {% else %}
-                    <div class="text-muted small py-4">Upload an image or short video to preview it here.</div>
-                {% endif %}
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- --------------------------------------------------------------------- -->
-<!-- Export / Import Lab Data (Backup & Migration to a New Machine)        -->
-<!-- --------------------------------------------------------------------- -->
-<div class="card p-4 mt-4 border-primary">
-    <h5 class="mb-1">💾 Export &amp; Import Lab Data (Backup / Migration)</h5>
-    <p class="text-muted small mb-3">
-        Download a complete portable backup of your lab data and import it onto a new Lab Scheduler installation or machine after setup.
-    </p>
-    <div class="row g-4">
-        <div class="col-md-6">
-            <div class="p-3 bg-light rounded border h-100 d-flex flex-column justify-content-between">
-                <div>
-                    <h6 class="mb-2">⬇️ Export Data</h6>
-                    <p class="small text-muted mb-2">
-                        Exports a single portable <code>.json</code> file containing:
-                    </p>
-                    <ul class="small text-muted ps-3 mb-3">
-                        <li>All General Devices, Potentiostats, Channels &amp; their statuses</li>
-                        <li>All Lab Users (including emails, roles, and password hashes)</li>
-                        <li>All Bookings (approved, pending, denied, and confirmation status)</li>
-                        <li>All Holidays &amp; Email/Category settings</li>
-                    </ul>
-                    <div class="alert alert-warning py-1 px-2 small mb-3">
-                        🔒 <strong>Keep this file private:</strong> it contains user password hashes and SMTP settings.
-                    </div>
-                </div>
-                <div>
-                    <a href="/admin/data/export" class="btn btn-primary btn-sm">⬇️ Download Lab Data Export (.json)</a>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-6">
-            <div class="p-3 bg-light rounded border h-100">
-                <h6 class="mb-2">⬆️ Import Data</h6>
-                <p class="small text-muted mb-3">
-                    Upload a <code>.json</code> file exported from another Lab Scheduler instance. Your current Admin login and session secret on this machine are always preserved.
-                </p>
-                <form method="post" action="/admin/data/import" enctype="multipart/form-data"
-                      data-confirm="Import this backup file into Lab Scheduler? If 'Replace all lab data' is selected, current devices, users, bookings, and holidays on this server will be replaced by the backup.">
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold mb-1">Backup File (.json)</label>
-                        <input type="file" class="form-control form-control-sm" name="backup_file"
-                               accept=".json,application/json" required>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold mb-1">Import Mode</label>
-                        <select class="form-select form-select-sm" name="import_mode">
-                            <option value="replace" selected>Replace all lab data (recommended for new installation)</option>
-                            <option value="merge">Merge — keep existing records and add missing ones</option>
-                        </select>
-                    </div>
-                    <button type="submit" class="btn btn-success btn-sm">⬆️ Import Backup File</button>
-                </form>
-            </div>
-        </div>
-    </div>
 </div>
 {% endif %}
 
@@ -993,7 +635,7 @@ function openConflictModal(bookingId) {
         const detailsLine = document.createElement("div");
         detailsLine.className = "small text-dark";
         detailsLine.textContent =
-            `Device: ${opt.equipment} | Dates: ${opt.start_date} → ${opt.end_date} | Hours: ${opt.time_label}`;
+            `Device: ${opt.equipment} | Dates: ${window.formatLabDate(opt.start_date)} → ${window.formatLabDate(opt.end_date)} | Hours: ${opt.time_label}`;
 
         info.appendChild(topLine);
         info.appendChild(detailsLine);

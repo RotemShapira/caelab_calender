@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +25,21 @@ from .models import AppSetting
 SETTING_REMINDER_TIME = "reminder_time"
 SETTING_ALL_DAY_CONFIRM_TIME = "all_day_confirm_time"
 SETTING_MAX_BOOKING_ADVANCE_DAYS = "max_booking_advance_days"
+SETTING_DATE_FORMAT = "date_format"
 
 SETTING_PW_MIN_LENGTH = "pw_min_length"
 SETTING_PW_REQUIRE_UPPER = "pw_require_upper"
 SETTING_PW_REQUIRE_SPECIAL = "pw_require_special"
+
+DATE_FORMAT_OPTIONS: list[tuple[str, str, str]] = [
+    ("DD/MM/YY", "%d/%m/%y", "DD/MM/YY — European short (e.g. 01/12/26)"),
+    ("DD/MM/YYYY", "%d/%m/%Y", "DD/MM/YYYY — European full (e.g. 01/12/2026)"),
+    ("MM/DD/YY", "%m/%d/%y", "MM/DD/YY — US short (e.g. 12/01/26)"),
+    ("MM/DD/YYYY", "%m/%d/%Y", "MM/DD/YYYY — US full (e.g. 12/01/2026)"),
+    ("YYYY-MM-DD", "%Y-%m-%d", "YYYY-MM-DD — ISO (e.g. 2026-12-01)"),
+]
+DATE_FORMAT_MAP: dict[str, str] = {code: fmt for code, fmt, _ in DATE_FORMAT_OPTIONS}
+DEFAULT_DATE_FORMAT = "DD/MM/YY"
 
 SETTING_POT_OPEN_ENABLED = "pot_open_enabled"
 SETTING_POT_OPEN_START_DAY = "pot_open_start_day"    # 0=Mon .. 6=Sun (default 3=Thu)
@@ -80,6 +91,7 @@ EXPORTABLE_CUSTOM_SETTING_KEYS: tuple[str, ...] = (
     SETTING_REMINDER_TIME,
     SETTING_ALL_DAY_CONFIRM_TIME,
     SETTING_MAX_BOOKING_ADVANCE_DAYS,
+    SETTING_DATE_FORMAT,
     SETTING_PW_MIN_LENGTH,
     SETTING_PW_REQUIRE_UPPER,
     SETTING_PW_REQUIRE_SPECIAL,
@@ -265,6 +277,49 @@ def get_password_policy(db: Session) -> dict[str, Any]:
         "require_upper": require_upper,
         "require_special": require_special,
     }
+
+
+# ---------------------------------------------------------------------------
+# 4c. Date Display Format (Admin-configurable, default European DD/MM/YY)
+# ---------------------------------------------------------------------------
+def get_date_format(db: Session) -> str:
+    raw = _get_raw(db, SETTING_DATE_FORMAT, DEFAULT_DATE_FORMAT).strip().upper()
+    return raw if raw in DATE_FORMAT_MAP else DEFAULT_DATE_FORMAT
+
+
+def format_date_value(val: date | datetime | str | None, fmt_code: str = DEFAULT_DATE_FORMAT) -> str:
+    if val is None or val == "":
+        return ""
+    if isinstance(val, datetime):
+        d = val.date()
+    elif isinstance(val, date):
+        d = val
+    elif isinstance(val, str):
+        s = val.strip()
+        try:
+            d = date.fromisoformat(s[:10])
+        except ValueError:
+            return s
+    else:
+        return str(val)
+    py_fmt = DATE_FORMAT_MAP.get((fmt_code or DEFAULT_DATE_FORMAT).upper(), "%d/%m/%y")
+    return d.strftime(py_fmt)
+
+
+def format_booking_span(
+    start_date: date,
+    end_date: date,
+    start_time: str | None,
+    end_time: str | None,
+    fmt_code: str = DEFAULT_DATE_FORMAT,
+) -> str:
+    sd = format_date_value(start_date, fmt_code)
+    ed = format_date_value(end_date, fmt_code)
+    if start_time and end_time:
+        return f"{sd} {start_time} to {ed} {end_time}"
+    if sd == ed:
+        return f"{sd} (All Day)"
+    return f"{sd} (All Day) to {ed} (All Day)"
 
 
 # ---------------------------------------------------------------------------
