@@ -64,12 +64,10 @@
     </table>
 
     <div class="mt-3 small text-muted d-flex flex-wrap gap-3 align-items-center">
-        <span><span class="badge" style="background-color:{{ calendar_colors.approved_allday }};">&nbsp;&nbsp;</span> Booked (All Day)</span>
-        <span><span class="badge" style="background-color:{{ calendar_colors.approved_partial }};">&nbsp;&nbsp;</span> Booked (Partial Hours 🕒 — click to view hours)</span>
-        <span><span class="badge" style="background-color:{{ calendar_colors.approved_weekend }};">&nbsp;&nbsp;</span> Booked (Weekend)</span>
-        <span><span class="badge" style="background-color:{{ calendar_colors.booked_full }};">&nbsp;&nbsp;</span> Booked (Holiday)</span>
-        <span><span class="badge" style="background-color:{{ calendar_colors.weekend }};color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Weekend (Fri/Sat)</span>
-        <span><span class="badge" style="background-color:{{ calendar_colors.holiday }};color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Holiday</span>
+        <span><span class="badge" style="background-color:{{ calendar_colors.approved_allday }};">&nbsp;&nbsp;</span> Fully Booked (No Available Channel)</span>
+        <span><span class="badge" style="background-color:{{ calendar_colors.approved_partial }};">&nbsp;&nbsp;</span> Partially Booked (Available Potentiostat Channel 🕒)</span>
+        <span><span class="badge" style="background-color:{{ calendar_colors.approved_weekend }};">&nbsp;&nbsp;</span> Booked (Weekend / Holiday)</span>
+        <span><span class="badge" style="background-color:{{ calendar_colors.weekend }};color:#000;border:1px solid #ccc;">&nbsp;&nbsp;</span> Weekend / Holiday</span>
         <span><span class="badge bg-light text-dark border">&nbsp;&nbsp;</span> Free</span>
     </div>
 </div>
@@ -86,6 +84,7 @@
 
 <script>
 const ALL_POT_BOOKINGS = {{ bookings_json | tojson }};
+const ALL_POTENTIOSTATS = {{ potentiostats | tojson }};
 const CAL_COLORS = {{ calendar_colors | tojson }};
 const HOLIDAYS_CACHE = {};
 
@@ -192,8 +191,42 @@ async function ensureHolidaysLoaded(year) {
     return HOLIDAYS_CACHE[year];
 }
 
+function getTargetChannelEquipments(filteredBookings) {
+    const pots = getSelectedPots();
+    const cats = getSelectedCats();
+    const targets = new Set();
+    for (const p of ALL_POTENTIOSTATS) {
+        if (pots !== null && !pots.has(p.name)) continue;
+        for (const ch of (p.channels || [])) {
+            if (!cats.has(ch.category)) continue;
+            targets.add(`${p.name} — ${ch.name}`);
+        }
+    }
+    // Include any booked channel in the filtered bookings if not registered above
+    for (const b of filteredBookings) {
+        targets.add(b.equipment);
+    }
+    return Array.from(targets);
+}
+
+function isDayFullyBookedForChannels(dateKey, dayBookings, targetChannels) {
+    if (!dayBookings.length || !targetChannels.length) return false;
+    for (const chEq of targetChannels) {
+        const chBookings = dayBookings.filter(b => b.equipment === chEq);
+        if (!chBookings.length) return false;
+        if (chBookings.some(b => !b.start_time || !b.end_time)) continue;
+        for (let h = 0; h < 24; h++) {
+            if (!chBookings.some(b => bookingCoversDayHour(b, dateKey, h * 60, (h + 1) * 60))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 function renderCalendar() {
     const filtered = getFilteredBookings();
+    const targetChannels = getTargetChannelEquipments(filtered);
     currentDayMap = buildDayMap(filtered);
     updateFilterStatus();
 
@@ -220,18 +253,17 @@ function renderCalendar() {
         const isWeekend = (weekday === 5 || weekday === 6);
         const holidayName = (HOLIDAYS_CACHE[viewYear] || {})[key];
         const isHoliday = !!holidayName;
+        const isOffDay = isWeekend || isHoliday;
         const dayBookings = currentDayMap[key] || [];
         const isBooked = dayBookings.length > 0;
-        const hasAllDay = dayBookings.some(b => !b.start_time || !b.end_time);
-        const isPartialOnly = isBooked && !hasAllDay;
+        const isFullyBooked = isBooked && isDayFullyBookedForChannels(key, dayBookings, targetChannels);
+        const isPartialAvailable = isBooked && !isFullyBooked;
 
         let bg = null;
-        if (isBooked && isHoliday) bg = CAL_COLORS.booked_full;
-        else if (isBooked && isWeekend) bg = CAL_COLORS.approved_weekend;
-        else if (isPartialOnly) bg = CAL_COLORS.approved_partial;
-        else if (isBooked) bg = CAL_COLORS.approved_allday;
-        else if (isHoliday) bg = CAL_COLORS.holiday;
-        else if (isWeekend) bg = CAL_COLORS.weekend;
+        if (isBooked && isOffDay) bg = CAL_COLORS.approved_weekend;
+        else if (isFullyBooked) bg = CAL_COLORS.approved_allday;
+        else if (isPartialAvailable) bg = CAL_COLORS.approved_partial;
+        else if (isOffDay) bg = CAL_COLORS.weekend;
 
         if (bg) {
             cell.style.backgroundColor = bg;
@@ -244,11 +276,12 @@ function renderCalendar() {
         }
 
         cell.style.cursor = "pointer";
-        cell.textContent = isPartialOnly ? `${day} 🕒` : `${day}`;
+        cell.textContent = isPartialAvailable ? `${day} 🕒` : `${day}`;
 
         const tooltipParts = [];
         if (isHoliday) tooltipParts.push(holidayName);
         if (isBooked) {
+            tooltipParts.push(isFullyBooked ? "Fully booked (no available channel)" : "Partially booked (potentiostat channel/hours available)");
             tooltipParts.push(
                 dayBookings.map(b => `${b.equipment} [${b.category_label}] (${b.time_label}) — ${b.user_name}`).join(", ")
             );
