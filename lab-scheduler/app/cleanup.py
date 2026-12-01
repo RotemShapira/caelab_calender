@@ -24,15 +24,22 @@ _TICK_INTERVAL_SECONDS = 5 * 60  # check reminders & expired unconfirmed booking
 _PURGE_INTERVAL_SECONDS = 24 * 60 * 60
 
 
-def booking_start_datetime(booking: models.Booking) -> datetime:
-    """Returns the booking's local starting datetime (HH:MM or 00:00 for All Day)."""
-    hh, mm = 0, 0
+def booking_start_datetime(
+    booking: models.Booking,
+    all_day_cutoff: tuple[int, int] = (9, 0),
+) -> datetime:
+    """
+    Returns the booking's confirmation cutoff datetime on `start_date`:
+      - Hourly bookings: `start_date` at `start_time`
+      - All-Day bookings: `start_date` at the Manager/Admin-configured cutoff time
+    """
+    hh, mm = all_day_cutoff
     if booking.start_time and ":" in booking.start_time:
         try:
             parts = booking.start_time.split(":")
             hh, mm = int(parts[0]), int(parts[1])
         except ValueError:
-            hh, mm = 0, 0
+            hh, mm = all_day_cutoff
     return datetime(booking.start_date.year, booking.start_date.month, booking.start_date.day, hh, mm)
 
 
@@ -66,9 +73,10 @@ def send_due_booking_reminders(db: Session) -> int:
         return 0
 
     base_url = notifications.get_app_base_url(db)
+    all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
     sent_count = 0
     for b in due:
-        start_dt = booking_start_datetime(b)
+        start_dt = booking_start_datetime(b, all_day_cutoff)
         if now >= start_dt:
             # Already past start time; auto-delete handler will clean it up.
             continue
@@ -104,9 +112,10 @@ def delete_unconfirmed_started_bookings(db: Session) -> int:
         .all()
     )
 
+    all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
     deleted_count = 0
     for b in candidates:
-        start_dt = booking_start_datetime(b)
+        start_dt = booking_start_datetime(b, all_day_cutoff)
         if now >= start_dt:
             logger.info(
                 "Auto-deleting unconfirmed booking #%d (%s on %s, start %s).",

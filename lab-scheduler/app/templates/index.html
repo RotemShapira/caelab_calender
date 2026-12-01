@@ -3,24 +3,6 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-xl-10 col-lg-11">
-        {% if booking_media.enabled and booking_media.has_file %}
-        <div class="card p-3 mb-4 shadow-sm border-primary">
-            {% if booking_media.caption %}
-            <div class="fw-semibold text-primary mb-2 text-center">{{ booking_media.caption }}</div>
-            {% endif %}
-            <div class="text-center">
-                {% if booking_media.kind == 'video' %}
-                <video src="/media/booking-banner?v={{ booking_media.version }}"
-                       class="w-100 rounded" style="max-height:360px;background:#000;"
-                       controls autoplay muted loop playsinline></video>
-                {% else %}
-                <img src="/media/booking-banner?v={{ booking_media.version }}"
-                     class="img-fluid rounded" style="max-height:360px;object-fit:contain;"
-                     alt="{{ booking_media.caption or 'Lab Notice' }}">
-                {% endif %}
-            </div>
-        </div>
-        {% endif %}
         <div class="card p-4">
             <h3 class="mb-3">🧪 Request Equipment / Experiment Time</h3>
 
@@ -242,6 +224,25 @@
                 </div>
             </form>
         </div>
+
+        {% if booking_media.enabled and booking_media.has_file %}
+        <div class="card p-3 mt-4 shadow-sm border-primary">
+            {% if booking_media.caption %}
+            <div class="fw-semibold text-primary mb-2 text-center">{{ booking_media.caption }}</div>
+            {% endif %}
+            <div class="text-center">
+                {% if booking_media.kind == 'video' %}
+                <video src="/media/booking-banner?v={{ booking_media.version }}"
+                       class="w-100 rounded" style="max-height:360px;background:#000;"
+                       controls autoplay muted loop playsinline></video>
+                {% else %}
+                <img src="/media/booking-banner?v={{ booking_media.version }}"
+                     class="img-fluid rounded" style="max-height:360px;object-fit:contain;"
+                     alt="{{ booking_media.caption or 'Lab Notice' }}">
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
     </div>
 </div>
 

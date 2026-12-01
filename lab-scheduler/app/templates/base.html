@@ -65,7 +65,7 @@
                         —
                         {% if b.start_date == b.end_date %}{{ b.start_date }}{% else %}{{ b.start_date }} → {{ b.end_date }}{% endif %}
                         (<span class="fw-semibold">{{ b.time_label }}</span>)
-                        <span class="text-danger ms-1">Confirm before {{ b.start_date }} {{ b.start_time or '00:00' }}</span>
+                        <span class="text-danger ms-1">Confirm before {{ b.start_date }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }}</span>
                     </div>
                     <form method="post" action="/my-bookings/{{ b.id }}/confirm" class="d-inline mb-0">
                         <input type="hidden" name="next_url" value="{{ request.url.path }}">

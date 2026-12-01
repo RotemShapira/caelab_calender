@@ -567,24 +567,32 @@
 {% endif %}
 
 <!-- --------------------------------------------------------------------- -->
-<!-- Night-Before Reminder Time (Admin & Lab Manager)                      -->
+<!-- Night-Before Reminder & All-Day Confirmation Time (Admin & Manager)   -->
 <!-- --------------------------------------------------------------------- -->
 <div class="card p-4 mt-4">
-    <h5 class="mb-1">⏰ Booking Reminder Email Time</h5>
+    <h5 class="mb-1">⏰ Booking Reminder &amp; All-Day Confirmation Time</h5>
     <p class="text-muted small mb-3">
-        Choose what time the night before an upcoming booking the confirmation reminder email is sent (Israel / server local time, checked every 5 minutes).
+        Configure when the night-before reminder email is sent and the confirmation deadline for <strong>All-Day</strong> bookings (checked every 5 minutes in server local time). Multi-day bookings only require confirmation <strong>once</strong> before their start date.
     </p>
-    <form method="post" action="/admin/settings/reminder-time" class="row g-2 align-items-end">
+    <form method="post" action="/admin/settings/reminder-time" class="row g-3 align-items-end">
         <div class="col-auto">
-            <label class="form-label small fw-semibold mb-1">Send Reminder At (24h)</label>
+            <label class="form-label small fw-semibold mb-1">Send Night-Before Reminder At (24h)</label>
             <input type="time" class="form-control form-control-sm" name="reminder_time"
-                   value="{{ reminder_time }}" required style="width: 150px;">
+                   value="{{ reminder_time }}" required style="width: 170px;">
         </div>
         <div class="col-auto">
-            <button type="submit" class="btn btn-primary btn-sm">Save Reminder Time</button>
+            <label class="form-label small fw-semibold mb-1">All-Day Booking Confirmation Cutoff (24h)</label>
+            <input type="time" class="form-control form-control-sm" name="all_day_confirm_time"
+                   value="{{ all_day_confirm_time }}" required style="width: 170px;">
+        </div>
+        <div class="col-auto">
+            <button type="submit" class="btn btn-primary btn-sm">Save Times</button>
         </div>
         <div class="col-12">
-            <div class="form-text">Current setting: <strong>{{ reminder_time }}</strong> the evening before each booking's start date.</div>
+            <div class="form-text">
+                Current settings: Reminder sent at <strong>{{ reminder_time }}</strong> the evening before start date.
+                Hourly bookings must be confirmed before their starting hour; <strong>All-Day</strong> bookings must be confirmed before <strong>{{ all_day_confirm_time }}</strong> on their start date or they are automatically deleted.
+            </div>
         </div>
     </form>
 </div>

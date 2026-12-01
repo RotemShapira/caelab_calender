@@ -300,7 +300,8 @@ def notify_booking_reminder(booking, confirm_url: str, db: Session) -> bool:
         )
         return False
 
-    cutoff_time = booking.start_time or "00:00"
+    from . import settings_store
+    cutoff_time = booking.start_time or settings_store.get_all_day_confirm_time_str(db)
     link_block = (
         f"Click here to confirm your booking:\n  {confirm_url}\n\n"
         if confirm_url

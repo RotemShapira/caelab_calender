@@ -202,14 +202,16 @@ def _maybe_record_base_url(request: Request) -> None:
 async def security_and_user_context_middleware(request: Request, call_next):
     request.state.user = get_current_session(request)
     request.state.unconfirmed_bookings = []
+    request.state.all_day_confirm_time = "09:00"
 
     path = request.url.path
     if not path.startswith(("/static", "/health", "/api/")):
         _maybe_record_base_url(request)
         user_ctx = request.state.user
-        if user_ctx and not user_ctx.get("must_change_password"):
-            db = SessionLocal()
-            try:
+        db = SessionLocal()
+        try:
+            request.state.all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
+            if user_ctx and not user_ctx.get("must_change_password"):
                 today = date.today()
                 tomorrow = today + timedelta(days=1)
                 request.state.unconfirmed_bookings = (
@@ -224,10 +226,10 @@ async def security_and_user_context_middleware(request: Request, call_next):
                     .order_by(models.Booking.start_date, models.Booking.start_time)
                     .all()
                 )
-            except Exception:
-                request.state.unconfirmed_bookings = []
-            finally:
-                db.close()
+        except Exception:
+            request.state.unconfirmed_bookings = []
+        finally:
+            db.close()
 
     response = await call_next(request)
     response.headers["X-Frame-Options"] = "DENY"
@@ -1499,6 +1501,7 @@ def admin_panel(
     pot_cat_labels = _get_potentiostat_category_labels(db)
     notif_cfg = notifications.get_notification_config(db)
     reminder_time = settings_store.get_reminder_time_str(db)
+    all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
     calendar_colors = settings_store.get_calendar_colors(db)
     pot_open_cfg = settings_store.get_pot_open_window_config(db)
     max_advance_days = settings_store.get_max_booking_advance_days(db)
@@ -1522,6 +1525,7 @@ def admin_panel(
             "pot_cat_labels": pot_cat_labels,
             "notif_cfg": notif_cfg,
             "reminder_time": reminder_time,
+            "all_day_confirm_time": all_day_confirm_time,
             "calendar_colors": calendar_colors,
             "pot_open_cfg": pot_open_cfg,
             "weekday_options": settings_store.WEEKDAY_OPTIONS,
@@ -1538,19 +1542,22 @@ def admin_panel(
 @app.post("/admin/settings/reminder-time")
 def admin_save_reminder_time(
     reminder_time: str = Form(...),
+    all_day_confirm_time: str = Form("09:00"),
     db: Session = Depends(get_db),
     _actor: dict = Depends(require_manager_or_admin),
 ):
     clean_t = reminder_time.strip()
-    if not settings_store.is_valid_hhmm(clean_t):
+    clean_all_day = all_day_confirm_time.strip()
+    if not settings_store.is_valid_hhmm(clean_t) or not settings_store.is_valid_hhmm(clean_all_day):
         return RedirectResponse(
-            url=f"/admin?err={quote_plus('Reminder time must be in 24-hour HH:MM format (e.g. 18:00).')}",
+            url=f"/admin?err={quote_plus('Both reminder time and all-day confirmation cutoff must be in 24-hour HH:MM format.')}",
             status_code=303,
         )
     settings_store.set_raw(db, settings_store.SETTING_REMINDER_TIME, clean_t)
+    settings_store.set_raw(db, settings_store.SETTING_ALL_DAY_CONFIRM_TIME, clean_all_day)
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(f'Night-before reminder email time updated to {clean_t}.')}",
+        url=f"/admin?msg={quote_plus(f'Updated reminder email time to {clean_t} and All-Day confirmation cutoff to {clean_all_day}.')}",
         status_code=303,
     )
 

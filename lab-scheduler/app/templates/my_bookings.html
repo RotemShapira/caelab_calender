@@ -68,7 +68,7 @@
                         {% else %}
                             <span class="badge bg-warning text-dark border border-warning ms-1">⏰ Needs Confirmation</span>
                             <div class="small text-danger mt-1">
-                                Auto-deletes at {{ b.start_date }} {{ b.start_time or '00:00' }} if unconfirmed
+                                Auto-deletes at {{ b.start_date }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }} if unconfirmed
                             </div>
                         {% endif %}
                     {% else %}

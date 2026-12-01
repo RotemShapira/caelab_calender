@@ -23,6 +23,7 @@ from .models import AppSetting
 # Setting keys
 # ---------------------------------------------------------------------------
 SETTING_REMINDER_TIME = "reminder_time"
+SETTING_ALL_DAY_CONFIRM_TIME = "all_day_confirm_time"
 SETTING_MAX_BOOKING_ADVANCE_DAYS = "max_booking_advance_days"
 
 SETTING_POT_OPEN_ENABLED = "pot_open_enabled"
@@ -73,6 +74,7 @@ _TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 EXPORTABLE_CUSTOM_SETTING_KEYS: tuple[str, ...] = (
     SETTING_REMINDER_TIME,
+    SETTING_ALL_DAY_CONFIRM_TIME,
     SETTING_MAX_BOOKING_ADVANCE_DAYS,
     SETTING_POT_OPEN_ENABLED,
     SETTING_POT_OPEN_START_DAY,
@@ -122,6 +124,17 @@ def get_reminder_time_str(db: Session) -> str:
 
 def get_reminder_time_tuple(db: Session) -> tuple[int, int]:
     t = get_reminder_time_str(db)
+    hh, mm = t.split(":")
+    return int(hh), int(mm)
+
+
+def get_all_day_confirm_time_str(db: Session) -> str:
+    raw = _get_raw(db, SETTING_ALL_DAY_CONFIRM_TIME, "").strip()
+    return raw if is_valid_hhmm(raw) else "09:00"
+
+
+def get_all_day_confirm_time_tuple(db: Session) -> tuple[int, int]:
+    t = get_all_day_confirm_time_str(db)
     hh, mm = t.split(":")
     return int(hh), int(mm)
 

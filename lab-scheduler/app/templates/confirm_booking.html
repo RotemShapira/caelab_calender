@@ -46,7 +46,7 @@
             {% else %}
                 <h4 class="mb-2">⏰ Confirm Your Lab Booking</h4>
                 <p class="text-muted mb-3">
-                    Please confirm that you will use the reservation below. If not confirmed before its starting time (<strong>{{ booking.start_date }} {{ booking.start_time or '00:00' }}</strong>), it will be automatically deleted.
+                    Please confirm that you will use the reservation below. If not confirmed before its starting time (<strong>{{ booking.start_date }} {{ booking.start_time or request.state.all_day_confirm_time or '09:00' }}</strong>), it will be automatically deleted.
                 </p>
                 <ul class="list-group mb-4">
                     <li class="list-group-item d-flex justify-content-between">
