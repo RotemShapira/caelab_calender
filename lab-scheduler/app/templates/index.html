@@ -156,9 +156,14 @@
                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                             <div>
                                 <h5 class="mb-0 text-primary" id="dayHourlyTitle">🕒 Hourly View</h5>
-                                <div class="small text-muted">Click any starting hour below. Red slots are booked by someone else (clicking sends to Manager for approval); green slots are yours; plain white slots are available.</div>
+                                <div class="small text-muted">1st click sets the <strong>start hour</strong>; 2nd click (on this day or any other date on the calendar) sets the <strong>finish date &amp; hour</strong>.</div>
                             </div>
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="closeDayHourlyBtn">&times; Close Day</button>
+                        </div>
+
+                        <div id="hourSelectionHint" class="alert alert-info py-2 px-3 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                            <span id="hourSelectionHintText"><strong>Step 1:</strong> Click any hour below to set your <strong>start time</strong>.</span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 d-none" id="resetStartStepBtn">Pick Different Start</button>
                         </div>
 
                         <div class="row g-2 mt-1" id="dayHourlyGrid"></div>
@@ -316,6 +321,9 @@ const bookingMonthBody = document.getElementById("bookingMonthBody");
 const dayHourlySection = document.getElementById("dayHourlySection");
 const dayHourlyTitle = document.getElementById("dayHourlyTitle");
 const dayHourlyGrid = document.getElementById("dayHourlyGrid");
+const hourSelectionHint = document.getElementById("hourSelectionHint");
+const hourSelectionHintText = document.getElementById("hourSelectionHintText");
+const resetStartStepBtn = document.getElementById("resetStartStepBtn");
 
 const untilWhenSection = document.getElementById("untilWhenSection");
 const formattedRangeSummary = document.getElementById("formattedRangeSummary");
@@ -342,6 +350,7 @@ let activeCategory = null; // "device" | "potentiostat"
 let activeBookings = [];
 let userPotBookings = [];
 let confirmedConflictSubmit = false;
+let selectionStep = "start"; // "start" (1st click) | "end" (2nd click)
 let viewYear, viewMonth;
 let clickedDateISO = null;
 
@@ -732,43 +741,102 @@ function renderDayHourlyView(dateISO, shouldScroll) {
                 (b.status === "pending" ? " [Pending]" : "") +
                 (b.experiment_details ? `: ${b.experiment_details}` : "")
             ).join("\n");
+        } else if (selectionStep === "end" && startDateInput.value) {
+            const endHourLbl = h < 23 ? `${pad(h + 1)}:00` : "24:00";
+            btn.title = `2nd click: set finish to ${window.formatLabDate(dateISO)} ${endHourLbl}`;
         } else {
-            btn.title = `Click to start booking at ${window.formatLabDate(dateISO)} ${pad(h)}:00`;
+            btn.title = `1st click: set start to ${window.formatLabDate(dateISO)} ${pad(h)}:00`;
         }
 
-        btn.addEventListener("click", () => handleStartHourClick(dateISO, h));
+        btn.addEventListener("click", () => handleHourSlotClick(dateISO, h));
         col.appendChild(btn);
         dayHourlyGrid.appendChild(col);
     }
 
+    updateHourSelectionHint();
     dayHourlySection.classList.remove("d-none");
     if (shouldScroll) {
         dayHourlySection.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 }
 
-function handleStartHourClick(dateISO, hour) {
-    useHoursInput.value = "1";
-    startDateInput.value = dateISO;
-    startTimeInput.value = `${pad(hour)}:00`;
-    startTimeInput.required = true;
-    endTimeInput.required = true;
-
+function setEndToSlotEnd(dateISO, hour) {
     if (hour < 23) {
         endDateInput.value = dateISO;
         endTimeInput.value = `${pad(hour + 1)}:00`;
     } else {
-        const nextDay = addDays(new Date(dateISO + "T00:00:00"), 1);
-        endDateInput.value = formatISO(nextDay);
-        endTimeInput.value = "00:00";
+        const nextISO = formatISO(addDays(new Date(dateISO + "T00:00:00"), 1));
+        if (nextISO <= MAX_ALLOWED_DATE) {
+            endDateInput.value = nextISO;
+            endTimeInput.value = "00:00";
+        } else {
+            endDateInput.value = dateISO;
+            endTimeInput.value = "23:59";
+        }
     }
+}
+
+function updateHourSelectionHint() {
+    if (!hourSelectionHint || !hourSelectionHintText) return;
+    if (selectionStep === "end" && startDateInput.value && startTimeInput.value) {
+        hourSelectionHint.className = "alert alert-warning py-2 px-3 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2";
+        hourSelectionHintText.innerHTML =
+            `<strong>Step 2 (Pick Finish):</strong> Start is <strong>${escapeHtml(window.formatLabDate(startDateInput.value))} ${escapeHtml(startTimeInput.value)}</strong> — ` +
+            `click an end hour below (or click another date on the calendar above and pick an hour) to set your finish date &amp; time.`;
+        resetStartStepBtn.classList.remove("d-none");
+    } else if (startDateInput.value && endDateInput.value) {
+        const sdFmt = window.formatLabDate(startDateInput.value);
+        const edFmt = window.formatLabDate(endDateInput.value);
+        const spanText = useHoursInput.value
+            ? `${sdFmt} ${startTimeInput.value || '00:00'} to ${edFmt} ${endTimeInput.value || '00:00'}`
+            : `${sdFmt} (All Day) to ${edFmt} (All Day)`;
+        hourSelectionHint.className = "alert alert-success py-2 px-3 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2";
+        hourSelectionHintText.innerHTML =
+            `<strong>✅ Selected:</strong> ${escapeHtml(spanText)} — review below to submit, or click any hour to start a new selection.`;
+        resetStartStepBtn.classList.add("d-none");
+    } else {
+        hourSelectionHint.className = "alert alert-info py-2 px-3 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2";
+        hourSelectionHintText.innerHTML =
+            `<strong>Step 1 (Pick Start):</strong> Click any hour below to set your <strong>start date &amp; hour</strong>.`;
+        resetStartStepBtn.classList.add("d-none");
+    }
+}
+
+function handleHourSlotClick(dateISO, hour) {
+    useHoursInput.value = "1";
+    startTimeInput.required = true;
+    endTimeInput.required = true;
+
+    const clickedStartMin = hour * 60;
+    const hasExistingStart = Boolean(startDateInput.value && startTimeInput.value);
+    const existingStartMin = hasExistingStart ? timeToMin(startTimeInput.value, 0) : 0;
+
+    // 2nd click: set finish date & hour (if clicked slot is at or after the start slot)
+    if (
+        selectionStep === "end" &&
+        hasExistingStart &&
+        comparePoint(dateISO, clickedStartMin, startDateInput.value, existingStartMin) >= 0
+    ) {
+        setEndToSlotEnd(dateISO, hour);
+        selectionStep = "start";
+        untilWhenSection.classList.remove("d-none");
+        renderMonthCalendar();
+        renderDayHourlyView(dateISO, false);
+        updateConflictBanner();
+        untilWhenSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+    }
+
+    // 1st click (or clicked earlier than start): set start date & hour + default 1-hour end, wait for 2nd click
+    startDateInput.value = dateISO;
+    startTimeInput.value = `${pad(hour)}:00`;
+    setEndToSlotEnd(dateISO, hour);
+    selectionStep = "end";
 
     untilWhenSection.classList.remove("d-none");
     renderMonthCalendar();
     renderDayHourlyView(dateISO, false);
     updateConflictBanner();
-    untilWhenSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    endTimeInput.focus();
 }
 
 function subtractActivePotWindow(sd, sm, ed, em) {
@@ -1018,6 +1086,7 @@ document.addEventListener("keydown", (e) => {
 function setCategory(cat) {
     activeCategory = cat;
     clickedDateISO = null;
+    selectionStep = "start";
     dayHourlySection.classList.add("d-none");
     catDeviceBtn.classList.toggle("btn-primary", cat === "device");
     catDeviceBtn.classList.toggle("btn-outline-primary", cat !== "device");
@@ -1152,6 +1221,7 @@ document.getElementById("closeDayHourlyBtn").addEventListener("click", () => {
         if (startTimeInput.value && endTimeInput.value) {
             useHoursInput.value = "1";
         }
+        selectionStep = "start";
         renderMonthCalendar();
         if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
         updateConflictBanner();
@@ -1172,6 +1242,7 @@ document.querySelectorAll(".quick-dur-btn").forEach(btn => {
         endTimeInput.required = true;
         endDateInput.value = formatISO(endD);
         endTimeInput.value = `${pad(Math.floor(remMin / 60))}:${pad(remMin % 60)}`;
+        selectionStep = "start";
         renderMonthCalendar();
         if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
         updateConflictBanner();
@@ -1185,6 +1256,7 @@ document.getElementById("until17Btn").addEventListener("click", () => {
     endTimeInput.required = true;
     endDateInput.value = startDateInput.value;
     endTimeInput.value = "17:00";
+    selectionStep = "start";
     renderMonthCalendar();
     if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
     updateConflictBanner();
@@ -1198,9 +1270,16 @@ document.getElementById("allDayBtn").addEventListener("click", () => {
     startTimeInput.required = false;
     endTimeInput.required = false;
     endDateInput.value = startDateInput.value;
+    selectionStep = "start";
     renderMonthCalendar();
     if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
     updateConflictBanner();
+});
+
+resetStartStepBtn.addEventListener("click", () => {
+    selectionStep = "start";
+    updateHourSelectionHint();
+    if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
 });
 
 document.getElementById("clearSelectionBtn").addEventListener("click", () => {
@@ -1208,9 +1287,11 @@ document.getElementById("clearSelectionBtn").addEventListener("click", () => {
     startTimeInput.value = "";
     endDateInput.value = "";
     endTimeInput.value = "";
+    selectionStep = "start";
     untilWhenSection.classList.add("d-none");
     renderMonthCalendar();
     if (clickedDateISO) renderDayHourlyView(clickedDateISO, false);
+    updateConflictBanner();
 });
 
 // Restore previous selection on validation error re-render
