@@ -26,6 +26,10 @@ SETTING_REMINDER_TIME = "reminder_time"
 SETTING_ALL_DAY_CONFIRM_TIME = "all_day_confirm_time"
 SETTING_MAX_BOOKING_ADVANCE_DAYS = "max_booking_advance_days"
 
+SETTING_PW_MIN_LENGTH = "pw_min_length"
+SETTING_PW_REQUIRE_UPPER = "pw_require_upper"
+SETTING_PW_REQUIRE_SPECIAL = "pw_require_special"
+
 SETTING_POT_OPEN_ENABLED = "pot_open_enabled"
 SETTING_POT_OPEN_START_DAY = "pot_open_start_day"    # 0=Mon .. 6=Sun (default 3=Thu)
 SETTING_POT_OPEN_START_TIME = "pot_open_start_time"  # "HH:MM" (default "14:00")
@@ -76,6 +80,9 @@ EXPORTABLE_CUSTOM_SETTING_KEYS: tuple[str, ...] = (
     SETTING_REMINDER_TIME,
     SETTING_ALL_DAY_CONFIRM_TIME,
     SETTING_MAX_BOOKING_ADVANCE_DAYS,
+    SETTING_PW_MIN_LENGTH,
+    SETTING_PW_REQUIRE_UPPER,
+    SETTING_PW_REQUIRE_SPECIAL,
     SETTING_POT_OPEN_ENABLED,
     SETTING_POT_OPEN_START_DAY,
     SETTING_POT_OPEN_START_TIME,
@@ -235,6 +242,29 @@ def get_max_booking_advance_days(db: Session) -> int:
         return max(1, min(3650, val))
     except ValueError:
         return 60
+
+
+# ---------------------------------------------------------------------------
+# 4b. User Password Policy (Admin-configurable)
+# ---------------------------------------------------------------------------
+def get_password_policy(db: Session) -> dict[str, Any]:
+    raw_len = _get_raw(db, SETTING_PW_MIN_LENGTH, "8").strip()
+    try:
+        min_length = max(4, min(64, int(raw_len)))
+    except ValueError:
+        min_length = 8
+
+    req_upper_raw = _get_raw(db, SETTING_PW_REQUIRE_UPPER, "1").strip().lower()
+    require_upper = req_upper_raw not in ("0", "false", "no", "off")
+
+    req_special_raw = _get_raw(db, SETTING_PW_REQUIRE_SPECIAL, "1").strip().lower()
+    require_special = req_special_raw not in ("0", "false", "no", "off")
+
+    return {
+        "min_length": min_length,
+        "require_upper": require_upper,
+        "require_special": require_special,
+    }
 
 
 # ---------------------------------------------------------------------------

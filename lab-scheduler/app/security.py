@@ -56,20 +56,22 @@ def password_fingerprint(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
 
 
-def validate_password_strength(password: str) -> list[str]:
+def validate_password_strength(
+    password: str,
+    min_length: int = 8,
+    require_upper: bool = True,
+    require_special: bool = True,
+) -> list[str]:
     """
-    Validates that a new user password meets lab policy:
-      - At least 8 characters long
-      - Contains at least one uppercase (capital) letter
-      - Contains at least one special character
+    Validates that a new user password meets the Admin-configured lab policy.
     Returns a list of error strings (empty if valid).
     """
     errors: list[str] = []
-    if len(password) < 8:
-        errors.append("Password must be at least 8 characters long.")
-    if not any(ch.isupper() for ch in password):
+    if len(password) < min_length:
+        errors.append(f"Password must be at least {min_length} characters long.")
+    if require_upper and not any(ch.isupper() for ch in password):
         errors.append("Password must contain at least one capital letter (A–Z).")
-    if not any(not ch.isalnum() for ch in password):
+    if require_special and not any(not ch.isalnum() for ch in password):
         errors.append("Password must contain at least one special character (e.g. !@#$%^&*).")
     return errors
 

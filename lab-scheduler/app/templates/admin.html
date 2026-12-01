@@ -669,6 +669,44 @@
 </div>
 
 <!-- --------------------------------------------------------------------- -->
+<!-- User Password Requirements (Admin Only)                               -->
+<!-- --------------------------------------------------------------------- -->
+<div class="card p-4 mt-4">
+    <h5 class="mb-1">🔐 User Password Requirements</h5>
+    <p class="text-muted small mb-3">
+        Configure the rules enforced when lab users set a password on first login, change their password, or reset their password via email.
+    </p>
+    <form method="post" action="/admin/settings/password-policy" class="row g-3 align-items-center">
+        <div class="col-auto">
+            <label class="form-label small fw-semibold mb-1">Minimum Length</label>
+            <input type="number" class="form-control form-control-sm" name="min_length"
+                   min="4" max="64" value="{{ pw_policy.min_length }}" required style="width: 110px;">
+        </div>
+        <div class="col-auto pt-3">
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="pwReqUpperCheck"
+                       name="require_upper" value="1" {% if pw_policy.require_upper %}checked{% endif %}>
+                <label class="form-check-label small fw-semibold" for="pwReqUpperCheck">
+                    Require capital letter (A–Z)
+                </label>
+            </div>
+        </div>
+        <div class="col-auto pt-3">
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="pwReqSpecialCheck"
+                       name="require_special" value="1" {% if pw_policy.require_special %}checked{% endif %}>
+                <label class="form-check-label small fw-semibold" for="pwReqSpecialCheck">
+                    Require special character (e.g. !@#$%)
+                </label>
+            </div>
+        </div>
+        <div class="col-auto pt-3">
+            <button type="submit" class="btn btn-primary btn-sm">Save Password Policy</button>
+        </div>
+    </form>
+</div>
+
+<!-- --------------------------------------------------------------------- -->
 <!-- Calendar Colors Customization (Admin Only)                            -->
 <!-- --------------------------------------------------------------------- -->
 <div class="card p-4 mt-4">

@@ -595,6 +595,7 @@ def reset_password_page(
     db: Session = Depends(get_db),
 ):
     user = _lookup_valid_reset_user(db, token)
+    pw_policy = settings_store.get_password_policy(db)
     return templates.TemplateResponse(
         "reset_password.html",
         {
@@ -602,6 +603,7 @@ def reset_password_page(
             "valid": user is not None,
             "username": user.username if user else None,
             "token": token.strip(),
+            "pw_policy": pw_policy,
             "errors": None,
         },
     )
@@ -616,6 +618,7 @@ def reset_password_submit(
     db: Session = Depends(get_db),
 ):
     verify_same_origin(request)
+    pw_policy = settings_store.get_password_policy(db)
     user = _lookup_valid_reset_user(db, token)
     if user is None:
         return templates.TemplateResponse(
@@ -625,12 +628,20 @@ def reset_password_submit(
                 "valid": False,
                 "username": None,
                 "token": token.strip(),
+                "pw_policy": pw_policy,
                 "errors": ["This password reset link is invalid or has expired. Please request a new one."],
             },
             status_code=400,
         )
 
-    errors = list(validate_password_strength(new_password))
+    errors = list(
+        validate_password_strength(
+            new_password,
+            min_length=pw_policy["min_length"],
+            require_upper=pw_policy["require_upper"],
+            require_special=pw_policy["require_special"],
+        )
+    )
     if new_password != confirm_password:
         errors.append("New password and confirmation do not match.")
 
@@ -642,6 +653,7 @@ def reset_password_submit(
                 "valid": True,
                 "username": user.username,
                 "token": token.strip(),
+                "pw_policy": pw_policy,
                 "errors": errors,
             },
             status_code=422,
@@ -666,6 +678,7 @@ def account_page(
         return RedirectResponse(url="/admin/settings", status_code=303)
     record = db.query(User).filter(User.username == current_user["username"]).first()
     must_change = bool(record.must_change_password) if record else False
+    pw_policy = settings_store.get_password_policy(db)
     return templates.TemplateResponse(
         "account.html",
         {
@@ -674,6 +687,7 @@ def account_page(
             "user_email": (record.email or "") if record else "",
             "must_change_password": must_change,
             "first_login": bool(first_login) or must_change,
+            "pw_policy": pw_policy,
             "errors": None,
             "success": None,
         },
@@ -694,10 +708,18 @@ def account_update_password(
 
     record = db.query(User).filter(User.username == current_user["username"]).first()
     was_forced = bool(record.must_change_password) if record else False
+    pw_policy = settings_store.get_password_policy(db)
     errors = []
     if record is None or not verify_password_constant_time(current_password, record.password_hash):
         errors.append("Current password is incorrect.")
-    errors.extend(validate_password_strength(new_password))
+    errors.extend(
+        validate_password_strength(
+            new_password,
+            min_length=pw_policy["min_length"],
+            require_upper=pw_policy["require_upper"],
+            require_special=pw_policy["require_special"],
+        )
+    )
     if new_password != confirm_password:
         errors.append("New password and confirmation do not match.")
     if was_forced and new_password == current_password:
@@ -712,6 +734,7 @@ def account_update_password(
                 "user_email": (record.email or "") if record else "",
                 "must_change_password": was_forced,
                 "first_login": was_forced,
+                "pw_policy": pw_policy,
                 "errors": errors,
                 "success": None,
             },
@@ -736,6 +759,7 @@ def account_update_password(
                 "user_email": record.email or "",
                 "must_change_password": False,
                 "first_login": False,
+                "pw_policy": pw_policy,
                 "errors": None,
                 "success": "Your password has been updated.",
             },
@@ -762,6 +786,7 @@ def account_update_email(
         return RedirectResponse(url="/admin/settings", status_code=303)
     record = db.query(User).filter(User.username == current_user["username"]).first()
     must_change = bool(record.must_change_password) if record else False
+    pw_policy = settings_store.get_password_policy(db)
     clean_email = email.strip()
     errors = []
     if clean_email and ("@" not in clean_email or len(clean_email) > 255):
@@ -775,6 +800,7 @@ def account_update_email(
                 "user_email": clean_email,
                 "must_change_password": must_change,
                 "first_login": must_change,
+                "pw_policy": pw_policy,
                 "errors": errors or ["Account not found."],
                 "success": None,
             },
@@ -790,6 +816,7 @@ def account_update_email(
             "user_email": record.email or "",
             "must_change_password": must_change,
             "first_login": must_change,
+            "pw_policy": pw_policy,
             "errors": None,
             "success": "Your email address has been saved.",
         },
@@ -1505,6 +1532,7 @@ def admin_panel(
     calendar_colors = settings_store.get_calendar_colors(db)
     pot_open_cfg = settings_store.get_pot_open_window_config(db)
     max_advance_days = settings_store.get_max_booking_advance_days(db)
+    pw_policy = settings_store.get_password_policy(db)
     booking_media = settings_store.get_booking_media_config(db)
 
     return templates.TemplateResponse(
@@ -1530,6 +1558,7 @@ def admin_panel(
             "pot_open_cfg": pot_open_cfg,
             "weekday_options": settings_store.WEEKDAY_OPTIONS,
             "max_advance_days": max_advance_days,
+            "pw_policy": pw_policy,
             "booking_media": booking_media,
             "is_full_admin": actor["role"] == "admin",
             "actor_username": actor["username"],
@@ -1577,6 +1606,37 @@ def admin_save_booking_horizon(
     db.commit()
     return RedirectResponse(
         url=f"/admin?msg={quote_plus(f'Bookings are now allowed up to {max_advance_days} day(s) in advance.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/settings/password-policy")
+def admin_save_password_policy(
+    min_length: int = Form(8),
+    require_upper: str = Form(""),
+    require_special: str = Form(""),
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin),
+):
+    if not (4 <= min_length <= 64):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Minimum password length must be between 4 and 64 characters.')}",
+            status_code=303,
+        )
+    upper_flag = "1" if require_upper else "0"
+    special_flag = "1" if require_special else "0"
+    settings_store.set_raw(db, settings_store.SETTING_PW_MIN_LENGTH, str(min_length))
+    settings_store.set_raw(db, settings_store.SETTING_PW_REQUIRE_UPPER, upper_flag)
+    settings_store.set_raw(db, settings_store.SETTING_PW_REQUIRE_SPECIAL, special_flag)
+    db.commit()
+
+    parts = [f"min {min_length} chars"]
+    if upper_flag == "1":
+        parts.append("capital letter required")
+    if special_flag == "1":
+        parts.append("special character required")
+    return RedirectResponse(
+        url=f"/admin?msg={quote_plus('Updated user password requirements: ' + ', '.join(parts) + '.')}",
         status_code=303,
     )
 
