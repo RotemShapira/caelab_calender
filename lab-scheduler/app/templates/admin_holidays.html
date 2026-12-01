@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Holidays Calendar Management{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-2">
     <div>
         <h3 class="mb-1">📅 Holiday Calendar Management</h3>
         <p class="text-muted mb-0">
-            Import official Israeli holidays for the current year or any future years from open-access calendars (no API key required), and manually add, rename, or remove holidays.
+            Import official Israeli holidays for the current or future years, add single or batch holidays, rename them, or batch delete holidays.
         </p>
     </div>
     <div class="d-flex align-items-center flex-wrap gap-2">
@@ -18,6 +18,21 @@
         <a href="/admin/holidays?year={{ selected_year + 1 }}" class="btn btn-outline-secondary btn-sm">{{ selected_year + 1 }} &raquo;</a>
     </div>
 </div>
+
+<!-- Consistent Management Tabs -->
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item">
+        <a class="nav-link" href="/admin">🛠️ Everyday Lab Tasks</a>
+    </li>
+    {% if is_full_admin %}
+    <li class="nav-item">
+        <a class="nav-link" href="/admin/system">⚙️ Admin Duties</a>
+    </li>
+    {% endif %}
+    <li class="nav-item">
+        <a class="nav-link active fw-semibold" aria-current="page" href="/admin/holidays">📅 Holidays</a>
+    </li>
+</ul>
 
 <!-- Loaded Years Quick-Jump Pills -->
 <div class="mb-3 d-flex align-items-center flex-wrap gap-2 small">
@@ -45,10 +60,10 @@
     <!-- Import Current or Future Years from Open-Access Israeli Holidays Calendar -->
     <div class="col-lg-6">
         <div class="card p-4 h-100">
-            <h5 class="mb-2">🇮🇱 Import Open-Access Israeli Holidays (Current &amp; Future Years)</h5>
+            <h5 class="mb-2">🇮🇱 Import Open-Access Israeli Holidays</h5>
             <p class="text-muted small mb-3">
                 Pulls official Israeli public holidays from open-access calendars (Hebcal Israel / Nager.Date IL).
-                <strong>Safe merge:</strong> importing never deletes previous holidays, never overwrites manual edits, and never re-adds holidays you manually removed.
+                <strong>Safe merge:</strong> never deletes previous holidays, never overwrites manual edits, and never re-adds removed dates.
             </p>
             <div class="d-flex flex-wrap gap-2 mb-3">
                 <form method="post" action="/admin/holidays/sync" class="d-inline">
@@ -87,43 +102,111 @@
         </div>
     </div>
 
-    <!-- Add or Override a Single Holiday Manually (any year) -->
+    <!-- Add Single Holiday OR Date Range -->
     <div class="col-lg-6">
         <div class="card p-4 h-100">
-            <h5 class="mb-2">➕ Add / Update Holiday Manually (Any Year)</h5>
-            <p class="text-muted small mb-3">
-                Add Technion vacation days, lab maintenance days, or override any holiday in <strong>{{ selected_year }}</strong> or any future year.
+            <h5 class="mb-2">➕ Add Single Holiday or Date Range</h5>
+            <p class="text-muted small mb-2">
+                Add a single day or mark a consecutive date range (e.g. Passover break, Technion vacation, lab shutdown).
             </p>
-            <form method="post" action="/admin/holidays/add">
-                <div class="row g-2">
-                    <div class="col-md-5">
+            <form method="post" action="/admin/holidays/add" class="mb-3 pb-3 border-bottom">
+                <div class="small fw-semibold text-muted mb-1">Single Date</div>
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-4">
                         <label class="form-label small mb-1">Date</label>
                         <input type="date" class="form-control form-control-sm" name="holiday_date" required
                                min="2020-01-01" max="2100-12-31" value="{{ selected_year }}-01-01">
                     </div>
-                    <div class="col-md-7">
+                    <div class="col-md-5">
                         <label class="form-label small mb-1">Holiday Name</label>
                         <input type="text" class="form-control form-control-sm" name="name" required maxlength="160"
-                               placeholder="e.g. Lab Maintenance / Technion Day">
+                               placeholder="e.g. Lab Maintenance">
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-success btn-sm w-100">Add Day</button>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-success btn-sm mt-3">Save Holiday</button>
+            </form>
+
+            <form method="post" action="/admin/holidays/batch-add-range">
+                <div class="small fw-semibold text-muted mb-1">Batch Add — Date Range (up to 60 days)</div>
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label small mb-1">From</label>
+                        <input type="date" class="form-control form-control-sm" name="start_date" required
+                               min="2020-01-01" max="2100-12-31" value="{{ selected_year }}-01-01">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small mb-1">To</label>
+                        <input type="date" class="form-control form-control-sm" name="end_date" required
+                               min="2020-01-01" max="2100-12-31" value="{{ selected_year }}-01-03">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small mb-1">Name</label>
+                        <input type="text" class="form-control form-control-sm" name="name" required maxlength="160"
+                               placeholder="e.g. Lab Break">
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-outline-success btn-sm w-100">Add Range</button>
+                    </div>
+                </div>
             </form>
         </div>
     </div>
 </div>
 
-<!-- Holidays Table for Selected Year -->
-<h5>Holidays in {{ selected_year }} ({{ holidays|length }})</h5>
+<!-- Batch Add Multiple Holidays by List -->
+<div class="card p-4 mb-4">
+    <h5 class="mb-1">📋 Batch Add Holidays (Multiple Dates List)</h5>
+    <p class="text-muted small mb-2">
+        Paste multiple holidays (one per line) using <code>DD/MM/YY, Name</code>, <code>DD/MM/YYYY, Name</code>, or <code>YYYY-MM-DD, Name</code> (up to 200 lines).
+    </p>
+    <form method="post" action="/admin/holidays/batch-add-list">
+        <input type="hidden" name="year" value="{{ selected_year }}">
+        <textarea class="form-control form-control-sm font-monospace mb-2" name="bulk_lines" rows="4" required
+                  placeholder="25/12/26, Winter Maintenance&#10;26/12/26, Winter Maintenance&#10;01/01/27, New Year"></textarea>
+        <button type="submit" class="btn btn-success btn-sm">➕ Batch Add List</button>
+    </form>
+</div>
+
+<!-- Hidden host form for Batch Delete checkboxes (avoids nested HTML forms) -->
+<form method="post" action="/admin/holidays/batch-delete" id="batchDeleteHolidaysForm"
+      data-confirm="Remove the selected holiday(s)? Future open-calendar imports will keep these dates excluded.">
+    <input type="hidden" name="year" value="{{ selected_year }}">
+</form>
+
+<!-- Holidays Table for Selected Year with Batch Delete Controls -->
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <h5 class="mb-0">Holidays in {{ selected_year }} ({{ holidays|length }})</h5>
+    {% if holidays %}
+    <div class="d-flex align-items-center flex-wrap gap-2">
+        <span class="small text-muted" id="selectedHolidayCount">0 selected</span>
+        <button type="submit" form="batchDeleteHolidaysForm" id="batchDeleteBtn"
+                class="btn btn-sm btn-danger" disabled>
+            🗑️ Delete Selected
+        </button>
+        <form method="post" action="/admin/holidays/batch-delete" class="d-inline mb-0"
+              data-confirm="Remove ALL {{ holidays|length }} holiday(s) in {{ selected_year }}? You can restore them anytime from the Removed Holidays section below.">
+            <input type="hidden" name="year" value="{{ selected_year }}">
+            <input type="hidden" name="delete_all_year" value="1">
+            <button type="submit" class="btn btn-sm btn-outline-danger">🗑️ Delete All in {{ selected_year }}</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+
 {% if not holidays %}
     <div class="alert alert-info">
-        No holidays saved for {{ selected_year }} yet. Click <strong>Import {{ selected_year }}</strong> above to load the open-access Israeli calendar, or add them manually.
+        No holidays saved for {{ selected_year }} yet. Click <strong>Import {{ selected_year }}</strong> above to load the open-access Israeli calendar, or add them manually / in batch.
     </div>
 {% else %}
 <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
         <thead>
             <tr>
+                <th style="width: 36px;" class="text-center">
+                    <input type="checkbox" class="form-check-input" id="selectAllHolidaysCb" title="Select all">
+                </th>
                 <th>Date</th>
                 <th>Source</th>
                 <th>Holiday Name (Editable)</th>
@@ -134,6 +217,10 @@
             {% set df = request.state.date_format %}
             {% for h in holidays %}
             <tr>
+                <td class="text-center">
+                    <input type="checkbox" class="form-check-input holiday-row-cb"
+                           name="holiday_ids" value="{{ h.id }}" form="batchDeleteHolidaysForm">
+                </td>
                 <td class="text-nowrap"><strong>{{ h.date | fmtdate(df) }}</strong> ({{ h.date.strftime('%a') }})</td>
                 <td>
                     {% if h.source == 'auto' %}
@@ -143,7 +230,7 @@
                     {% endif %}
                 </td>
                 <td>
-                    <form method="post" action="/admin/holidays/{{ h.id }}/edit" class="d-flex gap-2 align-items-center">
+                    <form method="post" action="/admin/holidays/{{ h.id }}/edit" class="d-flex gap-2 align-items-center mb-0">
                         <input type="hidden" name="year" value="{{ selected_year }}">
                         <input type="text" class="form-control form-control-sm" name="name"
                                value="{{ h.name }}" required maxlength="160">
@@ -151,8 +238,8 @@
                     </form>
                 </td>
                 <td>
-                    <form method="post" action="/admin/holidays/{{ h.id }}/delete" class="d-inline"
-                          data-confirm="Delete holiday {{ h.name }} ({{ h.date.isoformat() }})?">
+                    <form method="post" action="/admin/holidays/{{ h.id }}/delete" class="d-inline mb-0"
+                          data-confirm="Delete holiday {{ h.name }} ({{ h.date | fmtdate(df) }})?">
                         <input type="hidden" name="year" value="{{ selected_year }}">
                         <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
                     </form>
@@ -169,6 +256,13 @@
     <summary class="small text-muted fw-semibold" style="cursor:pointer;">
         Removed Holidays in {{ selected_year }} ({{ deleted_holidays|length }}) — kept excluded from future imports
     </summary>
+    <div class="mt-2 mb-2">
+        <form method="post" action="/admin/holidays/batch-restore" class="d-inline"
+              data-confirm="Restore all {{ deleted_holidays|length }} removed holiday(s) in {{ selected_year }}?">
+            <input type="hidden" name="year" value="{{ selected_year }}">
+            <button type="submit" class="btn btn-sm btn-outline-success">♻️ Restore All Removed in {{ selected_year }}</button>
+        </form>
+    </div>
     <div class="table-responsive mt-2">
         <table class="table table-sm table-light align-middle mb-0">
             <thead>
@@ -185,7 +279,7 @@
                     <td class="text-nowrap text-muted">{{ h.date | fmtdate(df) }} ({{ h.date.strftime('%a') }})</td>
                     <td class="text-muted text-decoration-line-through">{{ h.name }}</td>
                     <td>
-                        <form method="post" action="/admin/holidays/{{ h.id }}/restore" class="d-inline">
+                        <form method="post" action="/admin/holidays/{{ h.id }}/restore" class="d-inline mb-0">
                             <input type="hidden" name="year" value="{{ selected_year }}">
                             <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2">Restore</button>
                         </form>
@@ -197,4 +291,39 @@
     </div>
 </details>
 {% endif %}
+
+<script>
+const selectAllCb = document.getElementById("selectAllHolidaysCb");
+const rowCbs = Array.from(document.querySelectorAll(".holiday-row-cb"));
+const countEl = document.getElementById("selectedHolidayCount");
+const batchDelBtn = document.getElementById("batchDeleteBtn");
+const batchDelForm = document.getElementById("batchDeleteHolidaysForm");
+
+function updateHolidaySelectionUI() {
+    const checked = rowCbs.filter(cb => cb.checked).length;
+    if (countEl) countEl.textContent = `${checked} selected`;
+    if (batchDelBtn) {
+        batchDelBtn.disabled = checked === 0;
+        batchDelBtn.textContent = checked > 0 ? `🗑️ Delete Selected (${checked})` : "🗑️ Delete Selected";
+    }
+    if (batchDelForm) {
+        batchDelForm.setAttribute(
+            "data-confirm",
+            `Remove ${checked} selected holiday(s)? Future open-calendar imports will keep these dates excluded.`
+        );
+    }
+    if (selectAllCb && rowCbs.length) {
+        selectAllCb.checked = checked === rowCbs.length;
+        selectAllCb.indeterminate = checked > 0 && checked < rowCbs.length;
+    }
+}
+
+if (selectAllCb) {
+    selectAllCb.addEventListener("change", () => {
+        rowCbs.forEach(cb => { cb.checked = selectAllCb.checked; });
+        updateHolidaySelectionUI();
+    });
+}
+rowCbs.forEach(cb => cb.addEventListener("change", updateHolidaySelectionUI));
+</script>
 {% endblock %}

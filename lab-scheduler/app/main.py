@@ -2723,7 +2723,7 @@ def admin_holidays_page(
     msg: str | None = None,
     err: str | None = None,
     db: Session = Depends(get_db),
-    _actor: dict = Depends(require_manager_or_admin),
+    actor: dict = Depends(require_manager_or_admin),
 ):
     current_year = date.today().year
     selected_year = year if (year and 2020 <= year <= 2100) else current_year
@@ -2769,6 +2769,7 @@ def admin_holidays_page(
             "holidays": year_holidays,
             "deleted_holidays": deleted_holidays,
             "loaded_years": loaded_years,
+            "is_full_admin": actor["role"] == "admin",
             "msg": msg,
             "err": err,
         },
@@ -2849,6 +2850,208 @@ def admin_holidays_add(
     db.commit()
     return RedirectResponse(
         url=f"/admin/holidays?year={year}&msg={quote_plus(action_msg)}",
+        status_code=303,
+    )
+
+
+def _parse_flexible_holiday_date(raw_date: str) -> date | None:
+    s = raw_date.strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y", "%d.%m.%Y", "%d.%m.%y"):
+        try:
+            d = datetime.strptime(s, fmt).date()
+            if 2020 <= d.year <= 2100:
+                return d
+        except ValueError:
+            continue
+    return None
+
+
+@app.post("/admin/holidays/batch-add-range")
+def admin_holidays_batch_add_range(
+    start_date: date = Form(...),
+    end_date: date = Form(...),
+    name: str = Form(...),
+    db: Session = Depends(get_db),
+    _actor: dict = Depends(require_manager_or_admin),
+):
+    clean_name = name.strip()
+    year = start_date.year
+    if not clean_name or len(clean_name) > 160:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('Holiday name must be 1 to 160 characters.')}",
+            status_code=303,
+        )
+    if end_date < start_date:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('End date must be on or after start date.')}",
+            status_code=303,
+        )
+    num_days = (end_date - start_date).days + 1
+    if num_days > 60:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('You can add at most 60 consecutive days in one range.')}",
+            status_code=303,
+        )
+
+    added = 0
+    updated = 0
+    cur = start_date
+    while cur <= end_date:
+        existing = db.query(Holiday).filter(Holiday.date == cur).first()
+        if existing:
+            existing.name = clean_name
+            existing.source = "manual"
+            existing.is_deleted = False
+            updated += 1
+        else:
+            db.add(Holiday(date=cur, name=clean_name, source="manual", is_deleted=False))
+            added += 1
+        cur += timedelta(days=1)
+    db.commit()
+
+    df = settings_store.get_date_format(db)
+    s_lbl = settings_store.format_date_value(start_date, df)
+    e_lbl = settings_store.format_date_value(end_date, df)
+    summary = f"Batch added '{clean_name}' ({s_lbl} to {e_lbl}): {added} added, {updated} updated."
+    return RedirectResponse(
+        url=f"/admin/holidays?year={year}&msg={quote_plus(summary)}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/holidays/batch-add-list")
+def admin_holidays_batch_add_list(
+    bulk_lines: str = Form(...),
+    year: int = Form(...),
+    db: Session = Depends(get_db),
+    _actor: dict = Depends(require_manager_or_admin),
+):
+    lines = [ln.strip() for ln in bulk_lines.splitlines() if ln.strip()]
+    if not lines:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('Please enter at least one holiday line.')}",
+            status_code=303,
+        )
+    if len(lines) > 200:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('You can batch-add at most 200 lines at once.')}",
+            status_code=303,
+        )
+
+    added = 0
+    updated = 0
+    bad_lines: list[int] = []
+    first_year = year
+
+    for idx, line in enumerate(lines, start=1):
+        # Match leading date token followed by separator (, ; - : or whitespace) and holiday name
+        m = re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4})\s*(?:[,;:\-–—\t]|\s)\s*(.+)$", line)
+        if not m:
+            bad_lines.append(idx)
+            continue
+        parsed_d = _parse_flexible_holiday_date(m.group(1))
+        hname = m.group(2).strip()[:160]
+        if parsed_d is None or not hname:
+            bad_lines.append(idx)
+            continue
+        if added == 0 and updated == 0:
+            first_year = parsed_d.year
+        existing = db.query(Holiday).filter(Holiday.date == parsed_d).first()
+        if existing:
+            existing.name = hname
+            existing.source = "manual"
+            existing.is_deleted = False
+            updated += 1
+        else:
+            db.add(Holiday(date=parsed_d, name=hname, source="manual", is_deleted=False))
+            added += 1
+
+    if added == 0 and updated == 0:
+        return RedirectResponse(
+            url=f"/admin/holidays?year={year}&err={quote_plus('Could not parse any valid lines. Use format: DD/MM/YY, Holiday Name (or YYYY-MM-DD, Holiday Name).')}",
+            status_code=303,
+        )
+
+    db.commit()
+    summary = f"Batch add complete: {added} added, {updated} updated."
+    if bad_lines:
+        skipped = ", ".join(str(n) for n in bad_lines[:8])
+        summary += f" Skipped {len(bad_lines)} invalid line(s): #{skipped}."
+    return RedirectResponse(
+        url=f"/admin/holidays?year={first_year}&msg={quote_plus(summary)}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/holidays/batch-delete")
+def admin_holidays_batch_delete(
+    holiday_ids: list[int] = Form(default=[]),
+    delete_all_year: str = Form(""),
+    year: int = Form(...),
+    db: Session = Depends(get_db),
+    _actor: dict = Depends(require_manager_or_admin),
+):
+    if delete_all_year == "1":
+        start_d = date(year, 1, 1)
+        end_d = date(year, 12, 31)
+        rows = (
+            db.query(Holiday)
+            .filter(
+                Holiday.date >= start_d,
+                Holiday.date <= end_d,
+                Holiday.is_deleted == False,  # noqa: E712
+            )
+            .all()
+        )
+    else:
+        if not holiday_ids:
+            return RedirectResponse(
+                url=f"/admin/holidays?year={year}&err={quote_plus('Select at least one holiday to delete.')}",
+                status_code=303,
+            )
+        rows = (
+            db.query(Holiday)
+            .filter(
+                Holiday.id.in_(holiday_ids),
+                Holiday.is_deleted == False,  # noqa: E712
+            )
+            .all()
+        )
+
+    count = len(rows)
+    for r in rows:
+        r.is_deleted = True
+        r.source = "manual"
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin/holidays?year={year}&msg={quote_plus(f'Removed {count} holiday(s). Future imports will keep these dates excluded.')}",
+        status_code=303,
+    )
+
+
+@app.post("/admin/holidays/batch-restore")
+def admin_holidays_batch_restore(
+    year: int = Form(...),
+    db: Session = Depends(get_db),
+    _actor: dict = Depends(require_manager_or_admin),
+):
+    start_d = date(year, 1, 1)
+    end_d = date(year, 12, 31)
+    rows = (
+        db.query(Holiday)
+        .filter(
+            Holiday.date >= start_d,
+            Holiday.date <= end_d,
+            Holiday.is_deleted == True,  # noqa: E712
+        )
+        .all()
+    )
+    count = len(rows)
+    for r in rows:
+        r.is_deleted = False
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin/holidays?year={year}&msg={quote_plus(f'Restored {count} removed holiday(s) in {year}.')}",
         status_code=303,
     )
 
