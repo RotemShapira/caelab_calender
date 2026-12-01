@@ -74,11 +74,17 @@ def send_due_booking_reminders(db: Session) -> int:
 
     base_url = notifications.get_app_base_url(db)
     all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
     sent_count = 0
     for b in due:
-        start_dt = booking_start_datetime(b, all_day_cutoff)
+        opens_at, start_dt = settings_store.booking_confirmation_bounds(
+            b, all_day_cutoff, confirm_window_hours
+        )
         if now >= start_dt:
             # Already past start time; auto-delete handler will clean it up.
+            continue
+        if now < opens_at:
+            # Confirmation window has not opened yet; wait so the email link works immediately.
             continue
         if not b.confirm_token:
             b.confirm_token = secrets.token_urlsafe(32)

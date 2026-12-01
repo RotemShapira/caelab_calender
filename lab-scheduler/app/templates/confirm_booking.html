@@ -40,6 +40,27 @@
                     <a href="/my-bookings" class="btn btn-outline-primary">View My Bookings</a>
                     <a href="/" class="btn btn-primary">Go to Lab Scheduler</a>
                 </div>
+            {% elif not can_confirm %}
+                <h4 class="text-primary mb-2">⏳ Confirmation Not Open Yet</h4>
+                <p class="text-muted mb-3">
+                    Sessions can be confirmed up to <strong>{{ confirm_window_hours }} hour(s)</strong> before their start time.
+                    Confirmation for this booking will open at <strong>{{ opens_at_label }}</strong>.
+                </p>
+                <ul class="list-group mb-4">
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Device / Channel</span>
+                        <strong>{{ booking.equipment }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Booked By</span>
+                        <strong>{{ booking.user_name }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Booking Range</span>
+                        <strong>{% if booking.start_time and booking.end_time %}{{ booking.start_date | fmtdate(df) }} {{ booking.start_time }} to {{ booking.end_date | fmtdate(df) }} {{ booking.end_time }}{% else %}{{ booking.start_date | fmtdate(df) }}{% if booking.start_date != booking.end_date %} to {{ booking.end_date | fmtdate(df) }}{% endif %} (All Day){% endif %}</strong>
+                    </li>
+                </ul>
+                <a href="/my-bookings" class="btn btn-primary">Go to My Bookings</a>
             {% else %}
                 <h4 class="mb-2">⏰ Confirm Your Lab Booking</h4>
                 <p class="text-muted mb-3">

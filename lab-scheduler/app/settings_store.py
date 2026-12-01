@@ -24,6 +24,7 @@ from .models import AppSetting
 # ---------------------------------------------------------------------------
 SETTING_REMINDER_TIME = "reminder_time"
 SETTING_ALL_DAY_CONFIRM_TIME = "all_day_confirm_time"
+SETTING_CONFIRM_WINDOW_HOURS = "confirm_window_hours"
 SETTING_MAX_BOOKING_ADVANCE_DAYS = "max_booking_advance_days"
 SETTING_DATE_FORMAT = "date_format"
 
@@ -90,6 +91,7 @@ _TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 EXPORTABLE_CUSTOM_SETTING_KEYS: tuple[str, ...] = (
     SETTING_REMINDER_TIME,
     SETTING_ALL_DAY_CONFIRM_TIME,
+    SETTING_CONFIRM_WINDOW_HOURS,
     SETTING_MAX_BOOKING_ADVANCE_DAYS,
     SETTING_DATE_FORMAT,
     SETTING_PW_MIN_LENGTH,
@@ -156,6 +158,46 @@ def get_all_day_confirm_time_tuple(db: Session) -> tuple[int, int]:
     t = get_all_day_confirm_time_str(db)
     hh, mm = t.split(":")
     return int(hh), int(mm)
+
+
+def get_confirm_window_hours(db: Session) -> int:
+    """
+    How many hours before a session's start/cutoff time users are allowed to
+    confirm their booking (default 24 hours; allowed range 1 to 720 hours).
+    """
+    raw = _get_raw(db, SETTING_CONFIRM_WINDOW_HOURS, "24").strip()
+    try:
+        val = int(raw)
+        return max(1, min(720, val))
+    except ValueError:
+        return 24
+
+
+def booking_confirmation_bounds(
+    booking,
+    all_day_cutoff: tuple[int, int],
+    confirm_window_hours: int,
+) -> tuple[datetime, datetime]:
+    """
+    Returns `(opens_at, deadline_at)` in server local time for a booking.
+    Users can confirm once `now >= opens_at` and must confirm before `deadline_at`.
+    """
+    hh, mm = all_day_cutoff
+    if getattr(booking, "start_time", None) and ":" in booking.start_time:
+        try:
+            parts = booking.start_time.split(":")
+            hh, mm = int(parts[0]), int(parts[1])
+        except ValueError:
+            hh, mm = all_day_cutoff
+    deadline_at = datetime(
+        booking.start_date.year,
+        booking.start_date.month,
+        booking.start_date.day,
+        hh,
+        mm,
+    )
+    opens_at = deadline_at - timedelta(hours=confirm_window_hours)
+    return opens_at, deadline_at
 
 
 # ---------------------------------------------------------------------------

@@ -69,10 +69,15 @@
                         {% endif %}
                         {% if b.confirmed_at %}
                             <span class="badge bg-info text-dark ms-1">✅ Confirmed</span>
-                        {% else %}
+                        {% elif b.id in confirmable_ids %}
                             <span class="badge bg-warning text-dark border border-warning ms-1">⏰ Needs Confirmation</span>
                             <div class="small text-danger mt-1">
                                 Auto-deletes at {{ b.start_date | fmtdate(df) }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }} if unconfirmed
+                            </div>
+                        {% else %}
+                            <span class="badge bg-light text-muted border ms-1">🔒 Confirm opens {{ confirm_opens_labels[b.id] }}</span>
+                            <div class="small text-muted mt-1">
+                                Opens {{ confirm_window_hours }}h before start; auto-deletes at {{ b.start_date | fmtdate(df) }} {{ b.start_time or request.state.all_day_confirm_time or '09:00' }} if unconfirmed
                             </div>
                         {% endif %}
                     {% else %}
@@ -81,7 +86,7 @@
                 </td>
                 <td class="text-nowrap">
                     <div class="d-flex flex-wrap gap-1 align-items-center">
-                        {% if b.status == 'approved' and not b.confirmed_at %}
+                        {% if b.status == 'approved' and not b.confirmed_at and b.id in confirmable_ids %}
                         <form method="post" action="/my-bookings/{{ b.id }}/confirm" class="d-inline mb-0">
                             <input type="hidden" name="next_url" value="/my-bookings">
                             <button type="submit" class="btn btn-sm btn-success">✅ Confirm</button>

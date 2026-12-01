@@ -215,20 +215,32 @@ async def security_and_user_context_middleware(request: Request, call_next):
             request.state.all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
             request.state.date_format = settings_store.get_date_format(db)
             if user_ctx and not user_ctx.get("must_change_password"):
-                today = date.today()
-                tomorrow = today + timedelta(days=1)
-                request.state.unconfirmed_bookings = (
+                now_dt = datetime.now()
+                today = now_dt.date()
+                all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+                confirm_hours = settings_store.get_confirm_window_hours(db)
+                lookahead_days = max(1, (confirm_hours + 23) // 24 + 1)
+                horizon = today + timedelta(days=lookahead_days)
+                candidates = (
                     db.query(models.Booking)
                     .filter(
                         models.Booking.user_name == user_ctx["username"],
                         models.Booking.status == models.STATUS_APPROVED,
                         models.Booking.confirmed_at.is_(None),
-                        models.Booking.start_date <= tomorrow,
+                        models.Booking.start_date <= horizon,
                         models.Booking.end_date >= today,
                     )
                     .order_by(models.Booking.start_date, models.Booking.start_time)
                     .all()
                 )
+                due_now = []
+                for b in candidates:
+                    opens_at, deadline_at = settings_store.booking_confirmation_bounds(
+                        b, all_day_cutoff, confirm_hours
+                    )
+                    if opens_at <= now_dt < deadline_at:
+                        due_now.append(b)
+                request.state.unconfirmed_bookings = due_now
         except Exception:
             request.state.unconfirmed_bookings = []
         finally:
@@ -1262,6 +1274,23 @@ def my_bookings_page(
     pot_cat_labels = _get_potentiostat_category_labels(db)
     max_advance_days = settings_store.get_max_booking_advance_days(db)
     max_allowed_date = (today + timedelta(days=max_advance_days)).isoformat()
+    all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
+    date_fmt = settings_store.get_date_format(db)
+    confirmable_ids: set[int] = set()
+    confirm_opens_labels: dict[int, str] = {}
+    for b in my_active:
+        if b.status == models.STATUS_APPROVED and b.confirmed_at is None:
+            opens_at, _ = settings_store.booking_confirmation_bounds(
+                b, all_day_cutoff, confirm_window_hours
+            )
+            if now_dt >= opens_at:
+                confirmable_ids.add(b.id)
+            else:
+                confirm_opens_labels[b.id] = (
+                    f"{settings_store.format_date_value(opens_at.date(), date_fmt)} "
+                    f"{opens_at.strftime('%H:%M')}"
+                )
     return templates.TemplateResponse(
         "my_bookings.html",
         {
@@ -1271,6 +1300,9 @@ def my_bookings_page(
             "past_bookings": my_past,
             "in_progress_ids": in_progress_ids,
             "ended_today_ids": ended_today_ids,
+            "confirmable_ids": confirmable_ids,
+            "confirm_opens_labels": confirm_opens_labels,
+            "confirm_window_hours": confirm_window_hours,
             "pot_cat_labels": pot_cat_labels,
             "max_advance_days": max_advance_days,
             "max_allowed_date": max_allowed_date,
@@ -1506,21 +1538,34 @@ def confirm_my_booking(
             url=f"/my-bookings?err={quote_plus('Only approved bookings can be confirmed.')}",
             status_code=303,
         )
+
+    now_dt = datetime.now()
+    all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
+    opens_at, _ = settings_store.booking_confirmation_bounds(
+        booking, all_day_cutoff, confirm_window_hours
+    )
+    fmt_code = settings_store.get_date_format(db)
+    if booking.confirmed_at is None and now_dt < opens_at:
+        opens_lbl = f"{settings_store.format_date_value(opens_at.date(), fmt_code)} {opens_at.strftime('%H:%M')}"
+        return RedirectResponse(
+            url=f"/my-bookings?err={quote_plus(f'Too early to confirm {booking.equipment}. Confirmation opens at {opens_lbl} ({confirm_window_hours} hour(s) before start).')}",
+            status_code=303,
+        )
+
     if booking.confirmed_at is None:
-        booking.confirmed_at = datetime.now()
+        booking.confirmed_at = now_dt
         db.commit()
 
     eq = booking.equipment
-    dates = (
-        booking.start_date.isoformat()
-        if booking.start_date == booking.end_date
-        else f"{booking.start_date.isoformat()} to {booking.end_date.isoformat()}"
+    span = settings_store.format_booking_span(
+        booking.start_date, booking.end_date, booking.start_time, booking.end_time, fmt_code
     )
     safe_next = next_url.strip()
     if safe_next and safe_next.startswith("/") and not safe_next.startswith("//") and safe_next != "/my-bookings":
         return RedirectResponse(url=safe_next, status_code=303)
     return RedirectResponse(
-        url=f"/my-bookings?msg={quote_plus(f'Confirmed your booking for {eq} ({dates}).')}",
+        url=f"/my-bookings?msg={quote_plus(f'Confirmed your booking for {eq} ({span}).')}",
         status_code=303,
     )
 
@@ -1543,6 +1588,19 @@ def confirm_booking_link_page(
         if clean_tok
         else None
     )
+    can_confirm = True
+    opens_at_label = ""
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
+    if booking and booking.status == models.STATUS_APPROVED and booking.confirmed_at is None:
+        all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+        opens_at, _ = settings_store.booking_confirmation_bounds(
+            booking, all_day_cutoff, confirm_window_hours
+        )
+        if datetime.now() < opens_at:
+            can_confirm = False
+            fmt_code = settings_store.get_date_format(db)
+            opens_at_label = f"{settings_store.format_date_value(opens_at.date(), fmt_code)} {opens_at.strftime('%H:%M')}"
+
     return templates.TemplateResponse(
         "confirm_booking.html",
         {
@@ -1550,6 +1608,9 @@ def confirm_booking_link_page(
             "booking": booking,
             "token": clean_tok,
             "just_confirmed": False,
+            "can_confirm": can_confirm,
+            "opens_at_label": opens_at_label,
+            "confirm_window_hours": confirm_window_hours,
         },
     )
 
@@ -1570,12 +1631,27 @@ def confirm_booking_link_submit(
         else None
     )
     just_confirmed = False
+    can_confirm = True
+    opens_at_label = ""
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
     if booking and booking.status == models.STATUS_APPROVED:
         if booking.confirmed_at is None:
-            booking.confirmed_at = datetime.now()
-            db.commit()
-            db.refresh(booking)
-        just_confirmed = True
+            now_dt = datetime.now()
+            all_day_cutoff = settings_store.get_all_day_confirm_time_tuple(db)
+            opens_at, _ = settings_store.booking_confirmation_bounds(
+                booking, all_day_cutoff, confirm_window_hours
+            )
+            if now_dt < opens_at:
+                can_confirm = False
+                fmt_code = settings_store.get_date_format(db)
+                opens_at_label = f"{settings_store.format_date_value(opens_at.date(), fmt_code)} {opens_at.strftime('%H:%M')}"
+            else:
+                booking.confirmed_at = now_dt
+                db.commit()
+                db.refresh(booking)
+                just_confirmed = True
+        else:
+            just_confirmed = True
 
     return templates.TemplateResponse(
         "confirm_booking.html",
@@ -1584,6 +1660,9 @@ def confirm_booking_link_submit(
             "booking": booking,
             "token": clean_tok,
             "just_confirmed": just_confirmed,
+            "can_confirm": can_confirm,
+            "opens_at_label": opens_at_label,
+            "confirm_window_hours": confirm_window_hours,
         },
     )
 
@@ -1733,6 +1812,7 @@ def admin_panel(
     pot_cat_labels = _get_potentiostat_category_labels(db)
     reminder_time = settings_store.get_reminder_time_str(db)
     all_day_confirm_time = settings_store.get_all_day_confirm_time_str(db)
+    confirm_window_hours = settings_store.get_confirm_window_hours(db)
 
     return templates.TemplateResponse(
         "admin.html",
@@ -1752,6 +1832,7 @@ def admin_panel(
             "pot_cat_labels": pot_cat_labels,
             "reminder_time": reminder_time,
             "all_day_confirm_time": all_day_confirm_time,
+            "confirm_window_hours": confirm_window_hours,
             "is_full_admin": actor["role"] == "admin",
             "actor_username": actor["username"],
             "admin_msg": msg,
@@ -1813,6 +1894,7 @@ def admin_save_date_format(
 def admin_save_reminder_time(
     reminder_time: str = Form(...),
     all_day_confirm_time: str = Form("09:00"),
+    confirm_window_hours: int = Form(24),
     db: Session = Depends(get_db),
     _actor: dict = Depends(require_manager_or_admin),
 ):
@@ -1823,11 +1905,17 @@ def admin_save_reminder_time(
             url=f"/admin?err={quote_plus('Both reminder time and all-day confirmation cutoff must be in 24-hour HH:MM format.')}",
             status_code=303,
         )
+    if not (1 <= confirm_window_hours <= 720):
+        return RedirectResponse(
+            url=f"/admin?err={quote_plus('Confirmation advance window must be between 1 and 720 hours.')}",
+            status_code=303,
+        )
     settings_store.set_raw(db, settings_store.SETTING_REMINDER_TIME, clean_t)
     settings_store.set_raw(db, settings_store.SETTING_ALL_DAY_CONFIRM_TIME, clean_all_day)
+    settings_store.set_raw(db, settings_store.SETTING_CONFIRM_WINDOW_HOURS, str(confirm_window_hours))
     db.commit()
     return RedirectResponse(
-        url=f"/admin?msg={quote_plus(f'Updated reminder email time to {clean_t} and All-Day confirmation cutoff to {clean_all_day}.')}",
+        url=f"/admin?msg={quote_plus(f'Updated reminder time ({clean_t}), All-Day cutoff ({clean_all_day}), and confirmation window ({confirm_window_hours}h before start).')}",
         status_code=303,
     )
 

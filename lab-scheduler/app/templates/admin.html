@@ -442,24 +442,34 @@
 
     <div class="col-lg-6">
         <div class="card p-4 h-100">
-            <h5 class="mb-2">⏰ Booking Reminder &amp; All-Day Confirmation Time</h5>
+            <h5 class="mb-2">⏰ Booking Reminder &amp; Confirmation Settings</h5>
             <p class="text-muted small mb-3">
-                Configure when the night-before reminder email is sent and the confirmation deadline for <strong>All-Day</strong> bookings (checked every 5 minutes in server local time). Multi-day bookings only require confirmation <strong>once</strong> before their start date.
+                Configure when the night-before reminder email is sent, the confirmation deadline for <strong>All-Day</strong> bookings, and how far in advance users are allowed to confirm their sessions. Multi-day bookings only require confirmation <strong>once</strong> before their start date.
             </p>
             <form method="post" action="/admin/settings/reminder-time">
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold mb-1">Send Night-Before Reminder At (24h)</label>
-                    <input type="time" class="form-control form-control-sm" name="reminder_time"
-                           value="{{ reminder_time }}" required style="max-width: 190px;">
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold mb-1">Night-Before Reminder Time (24h)</label>
+                        <input type="time" class="form-control form-control-sm" name="reminder_time"
+                               value="{{ reminder_time }}" required>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold mb-1">All-Day Confirmation Cutoff (24h)</label>
+                        <input type="time" class="form-control form-control-sm" name="all_day_confirm_time"
+                               value="{{ all_day_confirm_time }}" required>
+                    </div>
+                    <div class="col-sm-12">
+                        <label class="form-label small fw-semibold mb-1">Allow Confirmation Up To (Hours Before Session Start)</label>
+                        <div class="input-group input-group-sm" style="max-width: 240px;">
+                            <input type="number" class="form-control" name="confirm_window_hours"
+                                   min="1" max="720" value="{{ confirm_window_hours }}" required>
+                            <span class="input-group-text">hours before</span>
+                        </div>
+                    </div>
                 </div>
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold mb-1">All-Day Booking Confirmation Cutoff (24h)</label>
-                    <input type="time" class="form-control form-control-sm" name="all_day_confirm_time"
-                           value="{{ all_day_confirm_time }}" required style="max-width: 190px;">
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm">Save Times</button>
+                <button type="submit" class="btn btn-primary btn-sm">Save Confirmation Settings</button>
                 <div class="form-text mt-3">
-                    Reminder sent at <strong>{{ reminder_time }}</strong> the evening before start date.
+                    Reminder sent at <strong>{{ reminder_time }}</strong> (once inside the <strong>{{ confirm_window_hours }}h</strong> confirmation window).
                     <strong>All-Day</strong> bookings must be confirmed before <strong>{{ all_day_confirm_time }}</strong> on their start date or they are automatically deleted.
                 </div>
             </form>
